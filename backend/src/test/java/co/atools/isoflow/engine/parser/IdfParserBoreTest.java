@@ -109,7 +109,16 @@ class IdfParserBoreTest {
     void zeroBoreOnNonComponentIsSilent() {
         // 위 테스트의 경고 1건은 밸브 몫이다. 151 이 함께 셌다면 2건이 됐을 것이다
         assertThat(result.diagnostics().count(DiagnosticCodes.IDF_BORE_MISSING)).isEqualTo(1);
-        assertThat(of(ComponentType.UNKNOWN)).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("참조 레코드(151)는 컴포넌트가 아니다 — UNKNOWN 부품으로 만들면 도면에 유령이 생긴다")
+    void referenceRecordIsNotAComponent() {
+        assertThat(of(ComponentType.UNKNOWN)).isEmpty();
+        // 픽스처의 151 은 좌표가 전부 0 이라 종단을 만들 수 없다 —
+        // 원점에 좌표 태그를 찍는 대신 진단으로 남겨야 한다
+        assertThat(result.diagnostics().count(DiagnosticCodes.IDF_REFERENCE_INCOMPLETE)).isEqualTo(1);
+        assertThat(of(ComponentType.END_CONNECTION_PIPELINE)).isEmpty();
     }
 
     @Test

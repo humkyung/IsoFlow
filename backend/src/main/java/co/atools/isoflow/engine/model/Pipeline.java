@@ -18,6 +18,18 @@ public final class Pipeline {
     /** 원본 절대 좌표에서 뺀 오프셋(mm). 로컬좌표 + origin = 원본 플랜트 좌표 */
     private Vec3 origin = Vec3.ZERO;
 
+    /**
+     * 파일이 선언한 플랜트 원점(mm). <b>{@link #origin} 과 다른 것이다</b> —
+     * {@code origin} 은 float32 정밀도를 위해 엔진이 뺀 리베이스 오프셋이고,
+     * 이것은 <b>파일 좌표 자체가 이미 상대값</b>일 때 절대 좌표를 되찾기 위한 기준점이다.
+     *
+     * <p>IDF 는 레코드 300 에 {@code <E> <N> <EL>} 을 미터로 싣고 컴포넌트 좌표는 그 기준의 상대값이다.
+     * PCF 좌표는 이미 절대 플랜트 좌표라 ZERO 로 남는다.
+     *
+     * <p>따라서 절대 좌표 = {@code 로컬좌표 + origin + plantOrigin} 이다.
+     */
+    private Vec3 plantOrigin = Vec3.ZERO;
+
     /** 헤더의 ATTRIBUTEnn 등 파이프라인 수준 속성 원문 */
     private final Map<String, String> attrs = new LinkedHashMap<>();
     private final List<PipingComponent> components = new ArrayList<>();
@@ -94,6 +106,22 @@ public final class Pipeline {
 
     public void setOrigin(Vec3 v) {
         this.origin = v;
+    }
+
+    public Vec3 plantOrigin() {
+        return plantOrigin;
+    }
+
+    public void setPlantOrigin(Vec3 v) {
+        this.plantOrigin = v == null ? Vec3.ZERO : v;
+    }
+
+    /**
+     * 리베이스된 로컬 좌표를 표기용 절대 플랜트 좌표로 되돌린다.
+     * 좌표 태그(E/N/EL)를 찍는 곳은 전부 이 메서드를 지나야 한다 — 두 원점 중 하나를 빼먹기 쉽다.
+     */
+    public Vec3 toAbsolute(Vec3 local) {
+        return local.plus(origin).plus(plantOrigin);
     }
 
     @Override

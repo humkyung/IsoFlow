@@ -87,7 +87,9 @@ public final class Annotator {
             Port co = c.portOf(PortKind.COORD, 0).orElse(null);
             if (co == null) continue;
 
-            Vec3 abs = co.position().plus(pipeline.origin());
+            // 리베이스 오프셋과 파일이 선언한 플랜트 원점을 둘 다 더해야 절대 좌표가 된다.
+            // IDF 는 좌표가 레코드 300 기준의 상대값이라 후자가 빠지면 태그가 통째로 틀어진다
+            Vec3 abs = pipeline.toAbsolute(co.position());
             out.addAll(placeLabel(co.position(),
                     List.of("N %s  E %s".formatted(round(abs.y()), round(abs.x())),
                             "EL %s".formatted(round(abs.z())))));
@@ -105,15 +107,28 @@ public final class Annotator {
         List<Scene2D.Element> out = new ArrayList<>();
         for (PipingComponent c : pipeline.components()) {
             if (!onSheet.test(c)) continue;
-            if (c.type() != ComponentType.END_CONNECTION_PIPELINE) continue;
             String ref = c.attrs().get("CONNECTION-REFERENCE");
             if (ref == null || ref.isBlank()) continue;
-            Port co = c.portOf(PortKind.COORD, 0).orElse(null);
-            if (co == null) continue;
+            // 종단이 아닌 부품도 이웃 도면을 가리킬 수 있다 — IDF 는 경계에 놓인 티/배관에
+            // -30(참조 도면)을 직접 붙이고, ISOGEN 도 그 자리에 'SEE ISO <도면>' 을 찍는다.
+            // 그래서 타입으로 걸러내지 않고 표기 지점만 찾는다
+            Vec3 at = referencePoint(c);
+            if (at == null) continue;
             // 화살표는 ASCII 로 쓴다 — DXF R12 는 ANSI 기반이라 유니코드 화살표가 '?' 로 깨진다
-            out.addAll(placeLabel(co.position(), List.of("-> " + ref)));
+            out.addAll(placeLabel(at, List.of("-> " + ref)));
         }
         return out;
+    }
+
+    /**
+     * 참조 표기를 걸 지점. 종단은 {@code COORD} 포트를 갖지만
+     * 경계에 놓인 일반 부품은 그게 없으므로 중심점 → 첫 연결 포트 순으로 물러난다.
+     */
+    private static Vec3 referencePoint(PipingComponent c) {
+        Port co = c.portOf(PortKind.COORD, 0).orElse(null);
+        if (co != null) return co.position();
+        return c.centre().orElseGet(() -> c.connectablePorts().isEmpty()
+                ? null : c.connectablePorts().get(0).position());
     }
 
     /**

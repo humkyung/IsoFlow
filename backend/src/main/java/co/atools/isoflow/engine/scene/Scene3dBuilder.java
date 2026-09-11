@@ -70,7 +70,10 @@ public final class Scene3dBuilder {
                 Scene3D.SCHEMA_VERSION,
                 sceneId,
                 "mm",
-                toArray(pipeline.origin()),
+                // 계약은 "로컬좌표 + origin = 원본 플랜트 좌표" 다. IDF 는 파일 좌표 자체가
+                // 레코드 300 기준의 상대값이라 리베이스 오프셋만 실으면 그 식이 깨진다 —
+                // 두 원점을 합쳐 내려보내 계약을 지킨다(PCF 는 plantOrigin 이 ZERO 라 무영향)
+                toArray(pipeline.origin().plus(pipeline.plantOrigin())),
                 bounds(pipeline),
                 new Scene3D.PipelineInfo(
                         pipeline.lineNumber(), pipeline.pipingSpec(), pipeline.nominalClass(),

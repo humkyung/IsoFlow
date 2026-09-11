@@ -20,9 +20,18 @@ public final class TableBuilders {
     private TableBuilders() {
     }
 
+    /**
+     * 자재표 집계 키 — 품목코드 + 보어.
+     * 문자열을 이어 붙여 키를 만들면 구분자가 품목코드에 들어 있을 때 서로 다른 자재가 한 줄로 합쳐진다.
+     */
+    private record BomKey(String itemCode, double boreMm) {
+    }
+
     /** 집계 중간 상태 */
     private static final class Accum {
+        String itemCode;
         String description;
+        double boreMm;
         int count;
         double lengthMm;
         double weightKg;
@@ -33,17 +42,33 @@ public final class TableBuilders {
      * 자재표.
      * <b>파이프는 개수가 아니라 길이로 센다</b> — 같은 품목코드의 파이프 3개를 "3 EA" 로 적으면
      * 발주에 쓸 수 없다. 나머지 부품은 개수(EA)다.
+     *
+     * <p><b>집계 키는 품목코드 + 보어</b>다. 품목코드만으로 묶으면 보어가 다른 자재가 한 줄로 합쳐진다 —
+     * ISOGEN 정답지({@code 11lca01br001001})는 같은 배관 품목코드를 600DN(4.5 M / 621.6kg)과
+     * 400DN(1.6 M / 143.8kg) <b>두 줄</b>로 나눠 적는다.
+     *
+     * <p>길이 수량은 <b>0.1 M 단위 올림</b>이다 — 정답지가 1.543m→{@code 1.6 M},
+     * 4.409m→{@code 4.5 M} 로 적는다. 내림하면 발주 길이가 모자란다.
+     *
+     * <p><b>중량은 소수 셋째 자리 이하가 ISOGEN 과 다를 수 있다.</b> IDF 의 단위중량 필드는
+     * 유효 3자리라({@code 93.1}, {@code 141}) ISOGEN 이 자재 라이브러리의 전정밀도 값으로
+     * 계산한 결과와 0.1kg 안쪽에서 어긋난다. 실 코퍼스에서 600DN 배관이 621.7(우리) ↔
+     * 621.6(ISOGEN) 으로 갈렸다. 100 이상인 값은 {@code -64} 가 정밀값을 실어 주므로
+     * 그쪽이 있으면 파서가 이미 그것을 쓴다.
      */
     public static DrawingTable bom(Pipeline pipeline) {
-        Map<String, Accum> byCode = new LinkedHashMap<>();
+        Map<BomKey, Accum> byCodeAndBore = new LinkedHashMap<>();
 
         for (PipingComponent c : pipeline.components()) {
-            if (c.excludedFromBom()) continue;                 // MATERIAL-LIST EXCLUDE
+            if (c.excludedFromBom()) continue;                 // MATERIAL-LIST EXCLUDE / 인접 도면 소속
             String code = c.itemCode();
             if (code == null || code.isBlank()) continue;
 
-            Accum a = byCode.computeIfAbsent(code, k -> new Accum());
-            if (a.description == null) {
+            double bore = boreOf(c);
+            Accum a = byCodeAndBore.computeIfAbsent(new BomKey(code, bore), k -> new Accum());
+            if (a.itemCode == null) {
+                a.itemCode = code;
+                a.boreMm = bore;
                 MaterialItem m = pipeline.materials().get(code);
                 a.description = (m != null && m.description() != null)
                         ? m.description() : c.itemDescription();
@@ -60,18 +85,26 @@ public final class TableBuilders {
 
         List<List<String>> rows = new ArrayList<>();
         int no = 0;
-        for (Map.Entry<String, Accum> e : byCode.entrySet()) {
-            Accum a = e.getValue();
+        for (Accum a : byCodeAndBore.values()) {
             rows.add(List.of(
                     String.valueOf(++no),
-                    e.getKey(),
+                    a.itemCode,
                     a.description == null ? "" : a.description,
-                    a.byLength ? fmt(a.lengthMm / 1000.0, 3) : String.valueOf(a.count),
+                    fmt(a.boreMm, 1),
+                    a.byLength ? fmt(ceilToTenth(a.lengthMm / 1000.0), 1) : String.valueOf(a.count),
                     a.byLength ? "M" : "EA",
                     fmt(a.weightKg, 2)));
         }
         return new DrawingTable(DrawingTable.BOM, "BILL OF MATERIALS",
-                List.of("NO", "ITEM CODE", "DESCRIPTION", "QTY", "UNIT", "WEIGHT(KG)"), rows);
+                List.of("NO", "ITEM CODE", "DESCRIPTION", "SIZE(MM)", "QTY", "UNIT", "WEIGHT(KG)"), rows);
+    }
+
+    /**
+     * 0.1 단위 올림. 발주 수량은 모자라면 안 되므로 반올림이 아니라 올림이다.
+     * 부동소수 오차로 딱 맞는 1.6 이 1.7 이 되지 않게 아주 작은 여유를 뺀다.
+     */
+    private static double ceilToTenth(double v) {
+        return Math.ceil(v * 10 - 1e-9) / 10.0;
     }
 
     /**

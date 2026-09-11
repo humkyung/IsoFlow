@@ -59,4 +59,19 @@ public final class DiagnosticCodes {
     public static final String IDF_BORE_MISSING = "IDF_BORE_MISSING";
     /** 이어지는 조각인데 붙일 짝을 찾지 못했다 */
     public static final String IDF_ORPHAN_LEG = "IDF_ORPHAN_LEG";
+    /**
+     * 연결처 참조 주기(149/151/153)가 불완전해 종단을 만들 수 없다.
+     * 좌표가 없으면 좌표 태그를 원점에 찍게 되므로 지어내지 않고 버리고 남긴다.
+     */
+    public static final String IDF_REFERENCE_INCOMPLETE = "IDF_REFERENCE_INCOMPLETE";
+    /**
+     * 컴포넌트 주기 텍스트인데 앞에 붙일 컴포넌트가 없다.
+     * 파이프라인 헤더로 흡수하되, 뜻이 헤더와 다를 수 있으므로 알린다.
+     */
+    public static final String IDF_ORPHAN_TEXT = "IDF_ORPHAN_TEXT";
+    /**
+     * 단위 중량 필드({@code field9})를 숫자로 읽지 못했다.
+     * 비면 자재표 중량 칼럼이 조용히 0 이 되므로 남긴다.
+     */
+    public static final String IDF_WEIGHT_UNREADABLE = "IDF_WEIGHT_UNREADABLE";
 }

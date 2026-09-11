@@ -37,7 +37,7 @@
     "_comment": "고정 심볼이 아니라 실제 좌표에서 절차적으로 작도하는 컴포넌트. 심볼은 엔드 트리트먼트 마크만 붙는다.",
     "PIPE": { "draw": "END-POINT 두 점을 잇는 직선" },
     "ELBOW": { "draw": "END-POINT 2 + CENTRE-POINT + ANGLE 로 꺾임 작도", "skeyPatterns": ["EL**", "ER**", "EB**", "EU**"] },
-    "BEND": { "draw": "ELBOW 와 동일하되 반경 표기 옵션", "skeyPatterns": ["BE**", "BM**", "MI**", "PB**", "BU**"] },
+    "BEND": { "draw": "ELBOW 와 동일하되 반경 표기 옵션", "skeyPatterns": ["BE**", "BM**", "MI**", "PB**", "BU**", "L3**"] },
     "TEE": { "draw": "END-POINT 2 + CENTRE-POINT + BRANCH1-POINT 로 분기 작도", "skeyPatterns": ["TE**", "TS**", "TT**", "TY**"] },
     "CROSS": { "draw": "END-POINT 2 + BRANCH1/2-POINT 로 십자 작도", "skeyPatterns": ["CR**", "CY**", "CS**"] },
     "ELBOW-TEED": { "draw": "엘보 + 분기", "skeyPatterns": ["ET**", "BT**", "MT**", "TB**"] }
@@ -125,6 +125,7 @@
 
     "RC**": { "shape": "REDUCER_CONC", "pcfType": "REDUCER-CONCENTRIC", "category": "fitting", "desc": "동심 리듀서" },
     "RE**": { "shape": "REDUCER_ECC", "pcfType": "REDUCER-ECCENTRIC", "category": "fitting", "desc": "편심 리듀서" },
+    "L3**": { "shape": "BEND_RADIUS", "pcfType": "BEND", "category": "fitting", "desc": "대구경 세그먼트 밴드 — IDF 레코드 30/31. SCT_EDW 코퍼스에서 2700DN 90° 로만 관측됐다" },
     "KA**": { "shape": "CAP", "pcfType": "CAP", "category": "fitting", "desc": "캡" },
     "UN**": { "shape": "UNION", "pcfType": "UNION", "category": "fitting", "desc": "유니온" },
     "CO**": { "shape": "COUPLING", "pcfType": "COUPLING", "category": "fitting", "desc": "커플링" },
@@ -210,6 +211,7 @@
     "VALVE-4WAY": "VALVE_4WAY",
     "REDUCER-CONCENTRIC": "REDUCER_CONC",
     "REDUCER-ECCENTRIC": "REDUCER_ECC",
+    "BEND": "BEND_RADIUS",
     "CAP": "CAP",
     "UNION": "UNION",
     "COUPLING": "COUPLING",
