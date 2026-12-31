@@ -249,6 +249,39 @@ fn a_bolted_joint_has_one_arrow() {
     assert_eq!(count(&d, "5/8 x 105"), 1);
 }
 #[test]
+fn a_bolt_length_is_written_without_padding() {
+    let bolted = |z: i32, length: &str| {
+        part(
+            "GASKET",
+            &format!("{z} 0 0"),
+            &format!("{} 0 0", z + 3),
+            &format!("  BOLT-DIA 0.625\n  BOLT-LENGTH {length}\n  BOLT-QUANTITY 8\n"),
+        ) + &part(
+            "PIPE",
+            &format!("{} 0 0", z + 3),
+            &format!("{} 0 0", z + 1000),
+            "",
+        )
+    };
+    let d = draw(
+        &[
+            part("PIPE", "0 0 0", "1000 0 0", ""),
+            bolted(1000, "89.0000"),
+            bolted(2000, "89"),
+            bolted(3000, "88.9000"),
+            bolted(4000, "100"),
+            // Not a number: as it came.
+            bolted(5000, "3-1/2"),
+        ]
+        .concat(),
+    );
+    // The first two are one item of 16, so the length is there once.
+    for t in ["5/8 x 89", "5/8 x 88.9", "5/8 x 100", "5/8 x 3-1/2", "16"] {
+        assert_eq!(count(&d, t), 1, "{t}");
+    }
+    assert!(!d.svg.contains(".0000"));
+}
+#[test]
 fn a_support_type_is_written_once() {
     let mut body = part("PIPE", "0 0 0", "20000 0 0", "");
     for i in 1..=5 {
