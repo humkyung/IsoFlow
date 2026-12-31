@@ -75,11 +75,13 @@ impl Bill {
                 let get = |k: &str| attr(&c.attributes, k).unwrap_or("").trim().to_owned();
                 let name = Some(get("BOLT-ITEM-DESCRIPTION")).filter(|t| !t.is_empty());
                 let size = get("BOLT-DIA").parse().map_or(get("BOLT-DIA"), nps);
+                // Some writers pad it (`89.0000`). Padded and plain are also one item, not two.
+                let length = get("BOLT-LENGTH").parse().map_or(get("BOLT-LENGTH"), qty);
                 let row = add(
                     "BOLT",
                     (
                         name.unwrap_or_else(|| "STUD BOLT".into()),
-                        format!("{size} x {}", get("BOLT-LENGTH")),
+                        format!("{size} x {length}"),
                         get("BOLT-ITEM-CODE"),
                     ),
                     n,
