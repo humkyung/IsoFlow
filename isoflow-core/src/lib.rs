@@ -58,6 +58,8 @@ pub struct Component {
     pub skey: Option<String>,
     pub ports: Vec<Port>,
     pub centre: Option<Point>,
+    /// Bore written at the centre. At an outlet this is the header, which the outlet has no port for.
+    pub centre_bore: Option<f64>,
     pub location: Option<Port>,
     pub attributes: Vec<(String, String)>,
     pub line: usize,
@@ -171,6 +173,7 @@ pub fn parse(input: &str) -> Result<Vec<Pipeline>, String> {
                 ];
                 if k == "CENTRE-POINT" {
                     c.centre = Some(point);
+                    c.centre_bore = a.next().and_then(|v| v.parse().ok()).filter(|b| *b > 0.);
                     continue;
                 }
                 let field = a.next();

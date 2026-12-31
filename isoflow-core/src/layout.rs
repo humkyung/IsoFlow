@@ -58,6 +58,8 @@ impl Load {
         self.parts <= cap && self.cuts <= CUTS && self.rows.len() <= ROWS
     }
 }
+/// A branch of at most this many parts is not divided between sheets.
+const TAPPING: usize = 8;
 /// Sheets of at most `cap` parts, cut at joints. Welds are carried along without being counted.
 pub(super) fn split(p: &Pipeline, g: &Graph, cap: usize) -> Vec<Page> {
     let cs = &p.components;
@@ -78,9 +80,34 @@ pub(super) fn split(p: &Pipeline, g: &Graph, cap: usize) -> Vec<Page> {
     }
     let mut hosts: Vec<_> = g.olet_hosts.iter().collect();
     hosts.sort();
-    for (&i, &j) in hosts {
+    for &(&i, &j) in &hosts {
         if let Some(q) = cs[i].centre {
             connect(i, j, q)
+        }
+    }
+    // A drain or an instrument tapping stays whole: a match line in the middle of it helps nobody.
+    let mut whole: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for (&o, &host) in hosts {
+        let mut ids = BTreeSet::from([o]);
+        let mut pending = vec![o];
+        let count = |ids: &BTreeSet<usize>| ids.iter().filter(|&&i| cs[i].kind != "WELD").count();
+        while let Some(i) = pending.pop() {
+            if count(&ids) > TAPPING {
+                break;
+            }
+            for &j in &adj[i] {
+                if (i, j) != (o, host) && ids.insert(j) {
+                    pending.push(j)
+                }
+            }
+        }
+        if count(&ids) <= TAPPING
+            && !ids.contains(&host)
+            && !ids.iter().any(|i| whole.contains_key(i))
+        {
+            for &i in &ids {
+                whole.insert(i, ids.clone());
+            }
         }
     }
     let mut todo: BTreeSet<_> = (0..cs.len())
@@ -105,15 +132,24 @@ pub(super) fn split(p: &Pipeline, g: &Graph, cap: usize) -> Vec<Page> {
             if !todo.contains(&i) {
                 continue;
             }
-            let next = load.plus(&Load::of(&cs[i]));
-            if !next.fits(cap) {
+            let group: Vec<usize> = match whole.get(&i) {
+                Some(all) => all.iter().copied().filter(|j| todo.contains(j)).collect(),
+                None => vec![i],
+            };
+            let next = group
+                .iter()
+                .fold(load.clone(), |l, &j| l.plus(&Load::of(&cs[j])));
+            // The first ones are taken in any case, or this would never end.
+            if !next.fits(cap) && !ids.is_empty() {
                 continue;
             }
             load = next;
-            todo.remove(&i);
-            ids.insert(i);
-            // Neighbours before what lies further on, so that a header and its drains stay together.
-            pending.extend(adj[i].iter().filter(|j| todo.contains(j)));
+            for j in group {
+                todo.remove(&j);
+                ids.insert(j);
+                // Neighbours before what lies further on, so that a header and its drains stay together.
+                pending.extend(adj[j].iter().filter(|j| todo.contains(j)));
+            }
         }
         sets.push((load, ids))
     }
@@ -452,6 +488,8 @@ pub(super) struct Layout {
     pub scale: f64,
     /// A loop could only be closed by shortening a part beyond recognition.
     pub squeezed: bool,
+    /// Places of the supports on each pipe. They are nodes, so that the lengths between them have room.
+    pub feet: BTreeMap<usize, Vec<Point>>,
     index: BTreeMap<Key, usize>,
     pts: Vec<V>,
 }
@@ -484,6 +522,20 @@ pub(super) fn layout(p: &Pipeline, g: &Graph, page: &Page) -> Layout {
         }
         let (i, k) = j[0];
         real.push(cs[i].ports[k].point)
+    }
+    let mut feet: BTreeMap<usize, Vec<Point>> = BTreeMap::new();
+    for &i in page.ids.iter().filter(|&&i| cs[i].kind == "SUPPORT") {
+        let Some(j) = accessories::host(p, &cs[i]).filter(|j| page.ids.contains(j)) else {
+            continue;
+        };
+        let (h, q) = (&cs[j], cs[i].location.as_ref().unwrap().point);
+        let q = foot(q, h);
+        if h.kind == "PIPE" && h.ports.iter().all(|t| dist(t.point, q) > 1.) {
+            let on = feet.entry(j).or_default();
+            if on.iter().all(|t| dist(*t, q) > 1.) {
+                on.push(q)
+            }
+        }
     }
     let mut used = BTreeSet::new();
     let mut edges: Vec<Edge> = vec![];
@@ -527,6 +579,11 @@ pub(super) fn layout(p: &Pipeline, g: &Graph, page: &Page) -> Layout {
             for (&branch, &host) in &g.olet_hosts {
                 if host == i {
                     seq.extend(cs[branch].centre)
+                }
+            }
+            for q in feet.get(&i).into_iter().flatten() {
+                if seq.iter().all(|t| dist(*t, *q) > 1.) {
+                    seq.push(*q)
                 }
             }
             seq.sort_by(|a, b| dist(first, *a).total_cmp(&dist(first, *b)));
@@ -617,6 +674,7 @@ pub(super) fn layout(p: &Pipeline, g: &Graph, page: &Page) -> Layout {
         turn,
         scale,
         squeezed,
+        feet,
         index,
         pts,
     }

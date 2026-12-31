@@ -82,3 +82,28 @@ fn crowded_run_keeps_callouts() {
     assert_eq!(d.conflicts, 0);
     assert!(!d.svg.contains("NaN"));
 }
+#[test]
+fn a_small_branch_is_not_divided_between_sheets() {
+    // A header long enough for several sheets, with a drain of pipe, flange and valve on every pipe.
+    let mut s = String::from("UNITS-BORE INCH\nUNITS-CO-ORDS MM\nPIPELINE-REFERENCE L1\n");
+    for i in 0..30 {
+        let (a, b, x) = (i * 1000, i * 1000 + 1000, i * 1000 + 500);
+        s += &format!(
+            "PIPE\n  END-POINT {a} 0 0 6\n  END-POINT {b} 0 0 6\n\
+             OLET\n  CENTRE-POINT {x} 0 0 6\n  BRANCH1-POINT {x} 0 -100 1\n  SKEY WTBW\n\
+             PIPE\n  END-POINT {x} 0 -100 1\n  END-POINT {x} 0 -222 1\n\
+             FLANGE\n  END-POINT {x} 0 -222 1\n  END-POINT {x} 0 -280 1\n  SKEY FLWN\n\
+             VALVE\n  END-POINT {x} 0 -280 1\n  END-POINT {x} 0 -480 1\n  SKEY VTFL\n"
+        );
+    }
+    let sheets = render_pages(&parse(&s).unwrap()[0]).unwrap();
+    assert!(sheets.len() > 2);
+    let shown = |t: &str| -> usize {
+        sheets
+            .iter()
+            .map(|d| d.svg.matches(&format!(">{t}</text>")).count())
+            .sum()
+    };
+    // Header to valve centre, wherever the header is divided.
+    assert_eq!(shown("380"), 30);
+}

@@ -186,7 +186,26 @@ fn readable(u: V) -> V {
     }
 }
 /// Dimension of a run. `axes` are the plant axes on paper: extension lines follow them, not the paper normal.
-pub(super) fn dimension(a: V, b: V, value: f64, axes: &[V], middle: V) -> Label {
+/// `overall` lengths go outside the string that divides them.
+pub(super) fn dimension(a: V, b: V, value: f64, axes: &[V], middle: V, overall: bool) -> Label {
+    const INNER: [(f64, f64); 7] = [
+        (13., 0.),
+        (18., 1.2),
+        (9.5, 2.),
+        (24., 2.6),
+        (31., 4.),
+        (39., 6.),
+        (48., 8.),
+    ];
+    const OUTER: [(f64, f64); 6] = [
+        (18., 0.),
+        (24., 1.2),
+        (31., 2.6),
+        (13., 4.),
+        (39., 5.),
+        (48., 7.),
+    ];
+    let lanes: &[_] = if overall { &OUTER } else { &INNER };
     let label = notes::mm(value);
     let (l, u) = ((b - a).len(), (b - a).unit());
     let w = width(&label, H);
@@ -208,15 +227,7 @@ pub(super) fn dimension(a: V, b: V, value: f64, axes: &[V], middle: V) -> Label 
     for side in sides {
         // Outside of the figure, where nothing else is.
         let inward = dot(side, middle - (a + b) * 0.5) > 0.;
-        for (lane, near) in [
-            (13., 0.),
-            (18., 1.2),
-            (9.5, 2.),
-            (24., 2.6),
-            (31., 4.),
-            (39., 6.),
-            (48., 8.),
-        ] {
+        for &(lane, near) in lanes {
             let off = side * lane;
             let (x, y) = (a + off, b + off);
             let far = l / 2. + w / 2. + 1.6;
@@ -676,11 +687,20 @@ fn pair(a: &Text, c: &Cand, b: &Text, d: &Cand) -> (f64, bool) {
         let joined = [(p, r), (p, s), (q, r), (q, s)]
             .iter()
             .any(|(m, n)| (**m - **n).len() < 0.01);
-        if joined
-            && dot((*q - *p).unit().normal(), (*s - *r).unit()).abs() < 0.01
-            && (x - y).len() > 0.1
-        {
-            cost += 11.
+        if dot((*q - *p).unit().normal(), (*s - *r).unit()).abs() < 0.01 {
+            // An overall length and a part of it lie over each other.
+            let l = (*q - *p).len();
+            let u = (*q - *p).unit();
+            let (m, n) = (dot(*r - *p, u), dot(*s - *p, u));
+            let over =
+                l.min(m.max(n)) - m.min(n).max(0.) > 0.5 && dot(*r - *p, u.normal()).abs() < 0.01;
+            if over {
+                if dot(x, y) < 0. {
+                    cost += 3.
+                }
+            } else if joined && (x - y).len() > 0.1 {
+                cost += 11.
+            }
         }
     }
     if c.lo.0 > d.hi.0 + 2. || d.lo.0 > c.hi.0 + 2. || c.lo.1 > d.hi.1 + 2. || d.lo.1 > c.hi.1 + 2.
@@ -740,6 +760,7 @@ mod tests {
             1000.,
             &[x, y, z],
             V(100., 120.),
+            false,
         );
         for c in &d.cands {
             let How::Dim(off, _) = c.how else { panic!() };
