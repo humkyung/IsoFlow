@@ -20,7 +20,8 @@ fn lookup(c: &Component, key: &str) -> Option<&'static str> {
         ("VALVE-ANGLE", "AV**") => "ANGLE",
         ("VALVE-ANGLE", "AR**") => "RELIEF",
         ("VALVE-3WAY" | "VALVE-4WAY", _) if c.centre.is_some() => "ANGLE",
-        ("FILTER", "FI**") => "FILTER",
+        // MarkupFlow writes no key when the two ends of a strainer differ: the kind alone tells what it is.
+        ("FILTER", "FI**" | "") => "FILTER",
         ("INSTRUMENT-ANGLE", "CA**") => "ANGLE-I",
         // Relief and pressure control valves: issued sheets show the body and tell them by their tag.
         ("INSTRUMENT-ANGLE", "RA**") => "ANGLE",

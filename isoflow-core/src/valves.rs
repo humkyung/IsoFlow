@@ -52,26 +52,21 @@ pub(super) fn draw(
     s.line(m + along * h, y, 1.06, INK);
     let bar = |s: &mut Sheet, p: V| s.line(p + n * 5., p - n * 5., 0.68, INK);
     if matches!(k, "CK" | "VC") {
-        let flow = attr(&c.attributes, "FLOW");
-        if matches!(flow, Some("1" | "2")) {
-            s.path(&[a + n * 5., a - n * 5., b, a + n * 5.], 0.68, INK, "white");
-            bar(s, b);
-            if k == "CK" {
-                let t = m + u * 1.2;
-                s.line(a, t, 0.6, INK);
-                s.path(
-                    &[t - u * 2.3 + n * 1.4, t, t - u * 2.3 - n * 1.4],
-                    0.6,
-                    INK,
-                    "none",
-                )
-            }
-        } else {
-            bar(s, a);
-            bar(s, b);
-            s.line(a, b, 0.8, INK);
-            s.circle(m, 4., WARN, "white");
-            s.mid(m, 3.4, "CK", WARN)
+        // Without a flow the body stands from the first end to the second in the warning colour. It gets no arrow, because
+        // that would state a direction nobody gave.
+        let known = matches!(attr(&c.attributes, "FLOW"), Some("1" | "2"));
+        let col = if known { INK } else { WARN };
+        s.path(&[a + n * 5., a - n * 5., b, a + n * 5.], 0.68, col, "white");
+        s.line(b + n * 5., b - n * 5., 0.68, col);
+        if known && k == "CK" {
+            let t = m + u * 1.2;
+            s.line(a, t, 0.6, INK);
+            s.path(
+                &[t - u * 2.3 + n * 1.4, t, t - u * 2.3 - n * 1.4],
+                0.6,
+                INK,
+                "none",
+            )
         }
     } else {
         if k == "VY" {
@@ -172,5 +167,35 @@ mod tests {
             results.push(sheet.svg)
         }
         assert_ne!(results[0], results[1]);
+    }
+    /// A check valve whose flow is not given still looks like one. It has no arrow, because the direction is not known.
+    #[test]
+    fn check_without_flow() {
+        let body = |key: &str, flow: &str| {
+            let c = Component {
+                skey: Some(key.into()),
+                attributes: vec![("FLOW".into(), flow.into())],
+                ..Default::default()
+            };
+            let mut sheet = Sheet::default();
+            let mut w = vec![];
+            draw(&mut sheet, &c, V(0., 0.), V(20., 0.), None, &mut w);
+            (sheet.svg, w.len())
+        };
+        let cone = |s: &str| {
+            let line = s.lines().find(|l| l.contains("fill='white'")).unwrap();
+            line.split('\'').nth(1).unwrap().to_owned()
+        };
+        for key in ["CKFL", "CK**", "VC**"] {
+            let (known, _) = body(key, "1");
+            for flow in ["", "0", "3"] {
+                let (svg, warnings) = body(key, flow);
+                assert_eq!(warnings, 1, "{key} {flow}");
+                assert_eq!(cone(&svg), cone(&known), "{key} {flow}");
+                // The pipe on both sides, the cone and the bar behind it.
+                assert_eq!(svg.matches("<polyline").count(), 4, "{key} {flow}");
+                assert!(svg.contains(WARN) && !svg.contains("<text"), "{key} {flow}");
+            }
+        }
     }
 }

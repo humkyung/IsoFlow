@@ -42,6 +42,9 @@ fn every_writer_part_is_drawn() {
         ("VALVE", "VGFL"),
         ("VALVE", "VBFL"),
         ("VALVE", "VVFL"),
+        ("VALVE", "VVBW"),
+        ("VALVE", "VVSW"),
+        ("VALVE", "VVSC"),
         ("VALVE", "VNFL"),
         ("VALVE", "VPFL"),
         ("VALVE", "VYFL"),
@@ -67,7 +70,7 @@ fn every_writer_part_is_drawn() {
     ] {
         failed.extend(check(&format!("{kind} {key} one end"), &one(kind, key)));
     }
-    for key in ["AVFL", "ARFL"] {
+    for key in ["AVFL", "AVBW", "AVSW", "AVSC", "ARFL"] {
         let r = format!("VALVE-ANGLE\n    END-POINT 1000 0 0 6\n    END-POINT 1200 200 0 6\n    CENTRE-POINT 1200 0 0\n    SKEY {key}\n");
         failed.extend(check(&format!("VALVE-ANGLE {key}"), &r));
     }
@@ -99,4 +102,32 @@ fn every_writer_part_is_drawn() {
         failed.len(),
         failed.join("\n")
     );
+}
+
+/// A strainer between a pipe and a flanged joint. MarkupFlow writes no SKEY for it, because no key names two different ends.
+fn strainer(skey: &str) -> isoflow_core::render::Drawing {
+    let r = format!(
+        "FILTER\n    END-POINT 1000 0 0 6\n    END-POINT 1300 0 0 6\n{skey}    ITEM-DESCRIPTION STRAINER T-TYPE BWxFLGD\n\
+         GASKET\n    END-POINT 1300 0 0 6\n    END-POINT 1303 0 0 6\n    SKEY GASK\n\
+         FLANGE\n    END-POINT 1303 0 0 6\n    END-POINT 1390 0 0 6\n    SKEY FLWN\n\
+         PIPE\n    END-POINT 1390 0 0 6\n    END-POINT 2390 0 0 6\n"
+    );
+    render(&parse(&format!("{HEAD}{PIPE}{r}").replace('\n', "\r\n")).unwrap()[0]).unwrap()
+}
+#[test]
+fn a_strainer_without_key_is_drawn_and_keeps_its_weld() {
+    // Butt welds are the only circles filled with the pen colour.
+    let welds = |d: &isoflow_core::render::Drawing| {
+        d.svg
+            .lines()
+            .filter(|l| l.starts_with("<circle") && l.contains("fill='#16191d'"))
+            .count()
+    };
+    let d = strainer("");
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+    assert!(d.svg.contains(">STR</text>") && !d.svg.contains(">?</text>"));
+    // Welded to the pipe, bolted at the other side: one weld more than with flanges on both ends.
+    assert_eq!(welds(&d), welds(&strainer("    SKEY FIFL\n")) + 1);
+    // A key that is not a strainer's is still reported.
+    assert!(!strainer("    SKEY ZZFL\n").warnings.is_empty());
 }
