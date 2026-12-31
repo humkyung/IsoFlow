@@ -575,6 +575,8 @@ fn sheet(
         let a = c.ports[0].point;
         let b = c.ports.get(1).map_or(a, |x| x.point);
         let (x, mut y) = (at(a), at(b));
+        // An angle valve is one by its shape, whatever type it was exported as.
+        let angle = c.ports.len() == 2 && runs::alone(c);
         if c.ports.len() == 1 && c.centre.is_none() {
             // A cap, blind or gauge given by its joint only: draw it outwards from the part it closes.
             let inner = joints[&(i, 0)].iter().find_map(|&(o, k)| {
@@ -585,7 +587,13 @@ fn sheet(
                 h.centre
                     .or_else(|| h.ports.get(1 - k.min(1)).map(|t| t.point))
             });
-            let d = inner.map_or(V(1., 0.), |q| x - at(q));
+            // A gauge stands upright if nothing says where the pipe comes from.
+            let free = if c.kind == "INSTRUMENT-DIAL" {
+                V(0., -1.)
+            } else {
+                V(1., 0.)
+            };
+            let d = inner.map_or(free, |q| x - at(q));
             y = x + if d.len() < 1e-6 { V(1., 0.) } else { d.unit() } * 3.2
         }
         let u = (y - x).unit();
@@ -614,10 +622,20 @@ fn sheet(
         let turned = c.ports.len() == 2
             && c.centre.is_none()
             && joints[&(i, 1)].len() > joints[&(i, 0)].len();
+        let stem =
+            heading(attr(&c.attributes, "SPINDLE-DIRECTION")).map(|d| project(d, turn).unit());
         match c.kind.as_str() {
             "COUPLING" | "FLANGE-BLIND" if coupling::draw(s, c, x, y, turned) => {}
             "CAP" | "PIPE-FIXED" | "INSTRUMENT"
-                if inline_parts::draw(s, c, x, y, c.kind == "CAP" && turned) => {}
+                if !angle && inline_parts::draw(s, c, x, y, c.kind == "CAP" && turned, stem) =>
+            {
+                // The number goes to the side the operator leaves free.
+                if let Some(d) = stem.filter(|_| c.kind == "INSTRUMENT") {
+                    if side.0 * d.0 + side.1 * d.1 > 0. {
+                        side = side * (-1.)
+                    }
+                }
+            }
             "PIPE" => {
                 body = 0.;
                 clear = 0.;
@@ -752,10 +770,8 @@ fn sheet(
                 clear = 2.6;
                 s.line(m + n * 2.1, m - n * 2.1, 0.3, INK);
             }
-            "VALVE" => {
+            "VALVE" if !angle => {
                 clear = 2.6;
-                let stem = heading(attr(&c.attributes, "SPINDLE-DIRECTION"))
-                    .map(|d| project(d, turn).unit());
                 valves::draw(s, c, x, y, stem, &mut warnings);
                 if let Some(d) = stem {
                     // The number goes to the side the handwheel leaves free.
@@ -766,6 +782,17 @@ fn sheet(
             }
             "REDUCER-CONCENTRIC" | "REDUCER-ECCENTRIC" => {
                 let r = c.ports[0].bore / c.ports[1].bore;
+                // Without a second size it comes out as a box, and the bill lacks what it reduces to.
+                let ink = if (r - 1.).abs() < 1e-6 {
+                    warnings.push(Warning::of(
+                        "reducer",
+                        c,
+                        format!("REDUCER line {} same bore at both ends", c.line),
+                    ));
+                    WARN
+                } else {
+                    INK
+                };
                 let l = 2. * r.min(1.);
                 let h = 2. * (1. / r).min(1.);
                 let flat =
@@ -784,7 +811,7 @@ fn sheet(
                 s.path(
                     &[x - n * l, x + n * l, z + n * h, z - n * h, x - n * l],
                     0.7,
-                    INK,
+                    ink,
                     "white",
                 );
                 extra.push(size(c));
@@ -797,7 +824,7 @@ fn sheet(
                 }
             }
             _ => {
-                if let Some(a) = special::draw(s, c, &at, turned, &mut warnings) {
+                if let Some(a) = special::draw(s, c, &at, turned, y, angle, &mut warnings) {
                     label = a;
                 } else {
                     warnings.push(Warning::of(
@@ -983,8 +1010,11 @@ fn sheet(
     for r in remarks {
         let c = &p.components[r.part];
         let mut lines = r.lines;
-        // An instrument is known by its tag, not by its description.
-        if let Some(tag) = attr(&c.attributes, "TAG").filter(|t| !t.trim().is_empty()) {
+        // An instrument is known by its tag, not by its description. A gauge may already carry it.
+        let shown = |t: &str| c.kind == "INSTRUMENT-DIAL" && special::letters(c) == Some(t);
+        if let Some(tag) =
+            attr(&c.attributes, "TAG").filter(|t| !t.trim().is_empty() && !shown(t.trim()))
+        {
             lines.insert(0, fit(tag.trim(), H, 40.).0)
         }
         // Elevation where the line changes level, once per level.

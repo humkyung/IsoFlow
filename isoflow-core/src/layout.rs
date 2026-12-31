@@ -268,6 +268,7 @@ fn span(c: &Component, l: f64) -> f64 {
         "WELD" => 0.01,
         "VALVE" => 8.4,
         "INSTRUMENT" => 9.,
+        "VALVE-ANGLE" | "INSTRUMENT-ANGLE" => 6.,
         "COUPLING" | "MISC-COMPONENT" if l < 60. => 5.,
         _ if c.centre.is_some() => 4.8,
         _ => 7.,

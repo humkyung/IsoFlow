@@ -40,6 +40,7 @@ GASKET = 7.0
 class Leg:
     def __init__(self, code, a, b, bore, item, flag, skey):
         self.code, self.a, self.b, self.bore, self.item, self.flag, self.skey = code, a, b, bore, item, flag, skey
+        self.other = None
         self.notes = {}
 
 
@@ -81,6 +82,10 @@ def read_idf(path):
             origin = tuple(float(v) * 1000 for v in n[:3])
             continue
         p = [float(v) / 100 for v in n[:6]]
+        if code == 0 and not any(p) and legs and legs[-1].code == 55:
+            # 리듀서의 다른 쪽 구경은 좌표 없이 다음 줄에 온다
+            legs[-1].other = int(n[6])
+            continue
         legs.append(Leg(code, tuple(p[:3]), tuple(p[3:]), int(n[6]), int(n[7]), f[1], f[2]))
     if not started:
         raise ValueError('부품 기록이 없다')
@@ -92,7 +97,7 @@ HEAD = {36: 35, 31: 30, 46: 45, 47: 45, 51: 50, 52: 50, 53: 50, 41: 40, 42: 40, 
         96: 95, 137: 136}
 KIND = {100: 'PIPE', 105: 'FLANGE', 107: 'FLANGE-BLIND', 110: 'GASKET', 120: 'WELD', 125: 'CAP', 130: 'VALVE',
         132: 'TRAP', 55: 'REDUCER-CONCENTRIC', 35: 'ELBOW', 30: 'BEND', 45: 'TEE', 50: 'CROSS', 40: 'OLET', 70: 'TEE',
-        80: 'VALVE-3WAY', 90: 'VALVE', 95: 'MISC-COMPONENT', 136: 'FILTER'}
+        80: 'VALVE-3WAY', 90: 'INSTRUMENT', 95: 'MISC-COMPONENT', 136: 'FILTER'}
 
 
 # 서포트 기록 - 배관은 여기서 끊어 적지만 실제로 자르지는 않는다
@@ -205,17 +210,29 @@ def to_pcf(path):
     problems = []
     snap(legs)
     parts = through(build(legs, problems))
-    # 리듀서는 구경을 하나만 싣는다 - 다른 끝의 구경은 거기에 붙은 부품에서 읽는다
+    tips = lambda p: p[2] + ([p[4]] if p[4] else [])
     fixed = []
     for p in parts:
+        h = p[5]
         if p[0].startswith('REDUCER'):
-            ends = []
-            for q, bore in p[2]:
+            # 두 구경 가운데 어느 것이 어느 끝인지는 거기에 붙은 부품이 말한다. 한쪽이라도 알면 나머지가 정해진다
+            sizes = [h.bore, h.other or h.bore]
+            for k, (q, _) in enumerate(p[2]):
                 near = [e[1] for o in parts if o is not p and not o[0].startswith('REDUCER')
-                        for e in o[2] + ([o[4]] if o[4] else []) if far(e[0], q) < .5 and e[1]]
-                ends.append((q, near[0] if near else bore))
+                        for e in tips(o) if far(e[0], q) < .5]
+                if any(b in sizes for b in near):
+                    known = next(b for b in near if b in sizes)
+                    rest = sizes[1 - sizes.index(known)]
+                    sizes = [known, rest] if k == 0 else [rest, known]
+                    break
             kind = 'REDUCER-ECCENTRIC' if p[1].startswith('RE') else 'REDUCER-CONCENTRIC'
-            p = (kind, p[1], ends) + p[3:]
+            p = (kind, p[1], [(q, b) for (q, _), b in zip(p[2], sizes)]) + p[3:]
+        elif p[0] == 'INSTRUMENT' and p[1].startswith('ID'):
+            # 관 끝에 붙는 계기는 붙는 자리 하나만 적는다
+            joined = [e for e in p[2] if any(o is not p and far(e[0], q[0]) <= GASKET for o in parts for q in tips(o))]
+            p = ('INSTRUMENT-DIAL', p[1], (joined or p[2])[:1]) + p[3:]
+        elif p[0] == 'INSTRUMENT' and p[3]:
+            p = ('INSTRUMENT-3WAY' if p[4] else 'INSTRUMENT-ANGLE',) + p[1:]
         fixed.append(p)
     parts = fixed
     # 플랜지 면 사이의 틈을 개스킷으로 채운다. 발행 재료표에 없으므로 우리 표에서도 뺀다
@@ -268,6 +285,12 @@ def to_pcf(path):
             # 틈은 IDF 에 부품으로 오지 않았고, 발행 도면도 치수에 넣지 않는다
             out += ['    MATERIAL-LIST EXCLUDE', '    STATUS UNDIMENSIONED']
             continue
+        turn = next((x.notes[-40].strip() for x in g if x.notes.get(-40, '').strip()), None)
+        if turn and kind.startswith(('VALVE', 'INSTRUMENT')):
+            out.append('    SPINDLE-DIRECTION %s' % turn)
+        tag = h.notes.get(-22, '').strip()
+        if tag and kind.startswith('INSTRUMENT'):
+            out.append('    TAG %s' % tag)
         k = next((x.item for x in g if x.skey and x.item), h.item)
         if 0 < k <= len(items):
             out.append('    ITEM-CODE %s' % items[k - 1])
