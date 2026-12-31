@@ -4,8 +4,9 @@ pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, reverse: bool) -> b
     let kind = c.kind.as_str();
     if !matches!(
         (kind, k),
-        ("COUPLING", "COSW" | "COCP" | "NRSC") | ("FLANGE-BLIND", "FLBL")
-    ) || c.ports.len() != 2
+        ("COUPLING", "COSW" | "COSC" | "COCP" | "NRSC") | ("FLANGE-BLIND", "FLBL")
+    ) || !(1..=2).contains(&c.ports.len())
+        || (c.ports.len() == 1 && k != "FLBL")
         || (y - x).len() < 0.01
     {
         return false;
@@ -16,10 +17,11 @@ pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, reverse: bool) -> b
         (x, y)
     };
     let m = (x + y) * 0.5;
-    let u = (y - x).unit();
+    // Everything across and along the part is in symbol units; the ends stay where the piping puts them.
+    let u = (y - x).unit() * s.k;
     let n = u.normal();
-    let l = (y - x).len();
-    let color = "#095d89";
+    let l = (y - x).len() / s.k;
+    let color = INK;
     writeln!(
         s.svg,
         "<g data-p1='{kind}' data-key='{k}' data-mid='{}'><title>{kind} {k}</title>",
@@ -32,14 +34,13 @@ pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, reverse: bool) -> b
             // Face against the connected port. No pipe continues through the plate.
             let a = v(0.68, 0.);
             s.line(x, a, 0.95, INK);
-            s.line(x - n * 6., x + n * 6., 0.75, color);
             s.path(
                 &[a - n * 6., y - n * 6., y + n * 6., a + n * 6., a - n * 6.],
                 0.55,
                 color,
                 color,
             );
-            s.occupied.push((a, 6.));
+            s.keep(a, 6.);
         }
         "NRSC" => {
             s.line(x, y, 1.06, INK);
@@ -58,13 +59,15 @@ pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, reverse: bool) -> b
             for t in [0.22, 0.78] {
                 if k == "COSW" {
                     s.line(v(t, -3.), v(t, 3.), 0.72, color)
+                } else if k == "COSC" {
+                    s.line(v(t - 0.07, -3.), v(t + 0.07, 3.), 0.6, color)
                 } else {
                     for d in [-0.055, 0.055] {
                         s.line(v(t + d - 0.05, -3.), v(t + d + 0.05, 3.), 0.48, color)
                     }
                 }
             }
-            s.occupied.push((m, 3.6));
+            s.keep(m, 3.6);
         }
     }
     s.svg.push_str("</g>");

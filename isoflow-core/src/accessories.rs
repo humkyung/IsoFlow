@@ -1,3 +1,4 @@
+//! Records without ports: supports, flow arrows, bolts and marked ends. They sit on the pipe they belong to.
 use super::*;
 pub(super) fn known(c: &Component) -> bool {
     c.ports.is_empty()
@@ -27,22 +28,50 @@ pub(super) fn host(p: &Pipeline, c: &Component) -> Option<usize> {
         })
         .map(|(i, _)| i)
 }
-fn flow(s: &mut Sheet, x: V, u: V, f: &str) {
-    let color = "#0063c2";
-    s.line(x - u * 6., x + u * 6., 0.8, color);
-    for sign in [-1., 1.] {
-        if f == "3" || (f == "1" && sign > 0.) || (f == "2" && sign < 0.) {
-            let tip = x + u * (6. * sign);
-            let b = x + u * (1.6 * sign);
-            s.path(
-                &[tip, b + u.normal() * 1.8, b - u.normal() * 1.8, tip],
-                0.35,
-                color,
-                color,
-            );
+/// Paper position and pipe direction of a point on `host`, and how far off the pipe it lies in the plant.
+fn seat(
+    p: &Pipeline,
+    g: &graph::Graph,
+    j: usize,
+    q: Point,
+    at: &impl Fn(Point) -> V,
+) -> Option<(f64, V, V)> {
+    let h = &p.components[j];
+    let start = h.ports[0].point;
+    let mut segs = vec![];
+    if let Some(m) = h.centre {
+        segs.extend(h.ports.iter().map(|t| (m, t.point)))
+    } else {
+        let mut seq = vec![start];
+        if h.kind == "PIPE" {
+            for (&o, &host) in &g.olet_hosts {
+                if host == j {
+                    seq.extend(p.components[o].centre)
+                }
+            }
         }
+        seq.extend(h.ports.iter().skip(1).map(|t| t.point));
+        seq.sort_by(|a, b| dist(start, *a).total_cmp(&dist(start, *b)));
+        segs.extend(seq.windows(2).map(|w| (w[0], w[1])));
     }
+    segs.into_iter()
+        .filter_map(|(a, b)| {
+            let v = diff(b, a);
+            let l = dist(a, b);
+            if l < 1e-7 {
+                return None;
+            }
+            let t =
+                (diff(q, a).iter().zip(v).map(|(x, y)| x * y).sum::<f64>() / (l * l)).clamp(0., 1.);
+            let d = dist(q, std::array::from_fn(|i| a[i] + v[i] * t));
+            let delta = at(b) - at(a);
+            // Off the very end of a pipe, where the next fitting is.
+            let room = (2.4 / delta.len().max(1e-6)).min(0.5);
+            Some((d, at(a) + delta * t.clamp(room, 1. - room), delta.unit()))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
 }
+/// Draws the records of a sheet. Returns the names of supports with their place and direction.
 pub(super) fn draw(
     s: &mut Sheet,
     p: &Pipeline,
@@ -50,8 +79,9 @@ pub(super) fn draw(
     page: &layout::Page,
     at: &impl Fn(Point) -> V,
     turn: usize,
-    warnings: &mut Vec<String>,
-) {
+    warnings: &mut Vec<Warning>,
+) -> Vec<(V, V, Vec<String>)> {
+    let mut names: Vec<(V, V, Vec<String>)> = vec![];
     for &i in &page.ids {
         let c = &p.components[i];
         if !known(c) {
@@ -59,105 +89,27 @@ pub(super) fn draw(
         }
         let k = c.kind.as_str();
         let get = |key: &str| attr(&c.attributes, key).unwrap_or("");
-        let warn = || format!("{} line {} unresolved", k, c.line);
+        let note = |t: String| Warning::of("accessory", c, t);
+        let warn = || note(format!("{} line {} unresolved", k, c.line));
         let Some(j) = host(p, c).filter(|j| page.ids.contains(j)) else {
             warnings.push(warn());
             continue;
         };
-        let h = &p.components[j];
         let q = c.location.as_ref().unwrap().point;
-        let start = h.ports[0].point;
-        let mut segs = vec![];
-        if let Some(m) = h.centre {
-            for (idx, t) in h.ports.iter().enumerate() {
-                segs.push(if idx == 0 { (t.point, m) } else { (m, t.point) })
-            }
-        } else {
-            let mut seq = vec![start];
-            if h.kind == "PIPE" {
-                for (&o, &host) in &g.olet_hosts {
-                    if host == j {
-                        seq.extend(p.components[o].centre)
-                    }
-                }
-            }
-            seq.extend(h.ports.iter().skip(1).map(|t| t.point));
-            seq.sort_by(|a, b| dist(start, *a).total_cmp(&dist(start, *b)));
-            segs.extend(seq.windows(2).map(|w| (w[0], w[1])));
-        }
-        let best = segs
-            .into_iter()
-            .filter_map(|(a, b)| {
-                let v = diff(b, a);
-                let l = dist(a, b);
-                if l < 1e-7 {
-                    return None;
-                }
-                let t = (diff(q, a).iter().zip(v).map(|(x, y)| x * y).sum::<f64>() / (l * l))
-                    .clamp(0., 1.);
-                let d = dist(q, std::array::from_fn(|i| a[i] + v[i] * t));
-                let delta = at(b) - at(a);
-                Some((d, at(a) + delta * t, delta.unit()))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0));
-        let (d, a, u) = best.unwrap_or((dist(q, start), at(start), V(1., 0.)));
+        let seat = seat(p, g, j, q, at);
+        let (d, a, u) = seat.unwrap_or((dist(q, p.components[j].ports[0].point), at(q), V(1., 0.)));
         if d > 1.0 {
-            warnings.push(format!("{k} line {} offset {:.1}", c.line, d));
+            warnings.push(note(format!("{k} line {} offset {:.1}", c.line, d)));
         }
-        if k == "FLOW-ARROW" && (best.is_none() || !matches!(get("FLOW"), "1" | "2" | "3")) {
+        if k == "FLOW-ARROW" && (seat.is_none() || !matches!(get("FLOW"), "1" | "2" | "3")) {
             warnings.push(warn());
             continue;
         }
-        let n = u.normal();
-        let dir = match get("SUPPORT-DIRECTION") {
-            "NORTH" => [0., 1., 0.],
-            "SOUTH" => [0., -1., 0.],
-            "EAST" => [1., 0., 0.],
-            "WEST" => [-1., 0., 0.],
-            "UP" => [0., 0., 1.],
-            _ => [0., 0., -1.],
-        };
-        let pref = if k == "SUPPORT" {
-            project(dir, turn).unit()
-        } else {
-            n
-        };
-        let r = if k == "FLOW-ARROW" { 6.3 } else { 4. };
-        let mut x = a + pref * 10.;
-        let mut cost = f64::INFINITY;
-        for (idx, v) in [
-            pref,
-            n,
-            n * (-1.),
-            (n + u).unit(),
-            (n - u).unit(),
-            (u - n).unit(),
-            (u + n).unit() * (-1.),
-            u,
-            u * (-1.),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            for len in [10., 15., 21., 28., 36.] {
-                let b = a + v * len;
-                let w = s.label_cost(b, r) + s.edge_cost(a, b) + idx as f64 + len;
-                if w < cost {
-                    cost = w;
-                    x = b
-                }
-            }
-        }
-        if s.label_cost(x, r) >= 65. {
-            warnings.push(format!("{k} line {} placement review", c.line));
-        }
-        let v = (x - a).unit();
-        let z = v.normal();
         write!(
             s.svg,
             "<g id='aux-{}' data-kind='{k}' data-host='{}'><title>{k} {}</title>",
             c.line,
-            h.line,
+            p.components[j].line,
             escape(&match k {
                 "BOLT" => format!(
                     "{} x DIA {} L {}",
@@ -171,54 +123,87 @@ pub(super) fn draw(
         )
         .unwrap();
         match k {
+            // A solid head on the pipe itself.
             "FLOW-ARROW" => {
-                s.line(a, x, 0.23, "#639cc4");
-                flow(s, x, u, get("FLOW"))
-            }
-            "SUPPORT" => {
-                s.line(a, x, 0.48, TEAL);
-                s.path(
-                    &[
-                        x - v * 3.,
-                        x + z * 3. + v * 2.,
-                        x - z * 3. + v * 2.,
-                        x - v * 3.,
-                    ],
-                    0.5,
-                    TEAL,
-                    "white",
-                );
-                s.line(x + v * 2. + z * 4., x + v * 2. - z * 4., 0.6, TEAL);
-                for i in -1..=1 {
-                    let b = x + v * 2. + z * (i as f64 * 2.);
-                    s.line(b, b + v * 1.6 - z, 0.35, TEAL)
-                }
-            }
-            "BOLT" => {
-                let color = "#a54b0c";
-                s.line(a, x, 0.35, color);
-                let pts = (0..=6)
-                    .map(|i| {
-                        let t = i as f64 * std::f64::consts::PI / 3.;
-                        x + V(t.cos(), t.sin()) * 3.9
-                    })
-                    .collect::<Vec<_>>();
-                s.path(&pts, 0.55, color, "#fff5df");
-                s.mid(x, 2.8, get("BOLT-QUANTITY"), color);
-            }
-            _ => {
-                s.line(a, x, 0.3, DIM);
-                s.circle(x, 3., DIM, "white");
-                if k.ends_with("CLOSED") {
-                    for j in [-1., 1.] {
-                        let b = V(2., 2. * j);
-                        s.line(x - b, x + b, 0.55, DIM)
+                for (sign, shown) in [(1., "13"), (-1., "23")] {
+                    if shown.contains(get("FLOW")) {
+                        let v = u * sign;
+                        let foot = if get("FLOW") == "3" {
+                            a + v * 0.3
+                        } else {
+                            a - v * 1.7
+                        };
+                        let n = v.normal() * 1.15;
+                        s.path(
+                            &[foot + v * 3.4, foot + n, foot - n, foot + v * 3.4],
+                            0.1,
+                            INK,
+                            INK,
+                        )
                     }
                 }
+                s.block(place::Quad::at(a, u, 1.9, 1.2))
+            }
+            "SUPPORT" => {
+                let dir = match get("SUPPORT-DIRECTION") {
+                    "NORTH" => [0., 1., 0.],
+                    "SOUTH" => [0., -1., 0.],
+                    "EAST" => [1., 0., 0.],
+                    "WEST" => [-1., 0., 0.],
+                    "UP" => [0., 0., 1.],
+                    _ => [0., 0., -1.],
+                };
+                let v = project(dir, turn).unit();
+                // Along the pipe on paper it would be hidden by it: show it beside.
+                let v = if (v.0 * u.1 - v.1 * u.0).abs() < 0.3 {
+                    u.normal()
+                } else {
+                    v
+                };
+                let z = v.normal();
+                let foot = a + v * 2.9;
+                s.path(
+                    &[a + v * 0.3, foot + z * 1.4, foot - z * 1.4, a + v * 0.3],
+                    0.22,
+                    INK,
+                    "white",
+                );
+                s.line(foot + z * 2., foot - z * 2., 0.3, INK);
+                for i in -1..=1 {
+                    let b = foot + z * (i as f64 * 1.3);
+                    s.line(b, b + v * 0.8 - z * 0.5, THIN, INK)
+                }
+                s.block(place::Quad::at(a + v * 2., v, 1.8, 2.));
+                let name = [get("NAME"), get("ITEM-CODE")]
+                    .into_iter()
+                    .find(|t| !t.is_empty())
+                    .unwrap_or("");
+                let name = fit(name, H, 40.).0;
+                let foot = a + v * 4.;
+                match names.iter_mut().find(|t| (t.0 - foot).len() < 1.2) {
+                    _ if name.is_empty() => {}
+                    // Shoe, clamp and pad in one place share an arrow.
+                    Some(t) if t.2.contains(&name) => {}
+                    Some(t) => t.2.push(name),
+                    None => names.push((foot, v, vec![name])),
+                }
+            }
+            // Listed with the material of their joint.
+            "BOLT" => {}
+            // A cap or blind already shows that the end is closed.
+            _ if p.components[j].ports.len() != 2 || p.components[j].kind != "PIPE" => {}
+            _ => {
+                s.circle(a, 1.1, INK, "white");
+                if k.ends_with("CLOSED") {
+                    for j in [-1., 1.] {
+                        let b = V(0.75, 0.75 * j);
+                        s.line(a - b, a + b, 0.22, INK)
+                    }
+                }
+                s.block(place::Quad::at(a, u, 1.2, 1.2))
             }
         }
-        s.svg.push_str("</g>");
-        s.labels.push((x, r));
-        s.lines.push((a, x));
+        s.svg.push_str("</g>\n");
     }
+    names
 }

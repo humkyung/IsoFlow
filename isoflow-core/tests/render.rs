@@ -4,10 +4,11 @@ const T: &str = include_str!("branch.pcf");
 #[test]
 fn original_dimensions_and_symbols() {
     let d = render(&parse(P).unwrap()[0]).unwrap();
-    for mm in [2229, 1958, 1229, 140, 267, 2000, 1500, 1000, 4500] {
+    // The flange before the valve is measured with its pipe: 1229 + 140.
+    for mm in [2229, 1958, 1369, 140, 267, 2000, 1500, 1000, 4500] {
         assert!(d.svg.contains(&format!(">{mm}</text>")), "{mm}")
     }
-    assert_eq!(d.svg.matches(">140</text>").count(), 2);
+    assert_eq!(d.svg.matches(">140</text>").count(), 1);
     assert_eq!(d.warnings.len(), 1);
     assert!(d.warnings[0].contains("GLOBE"));
     let alt = render(&parse(&P.replace("SKEY VGFL", "SKEY VTFL")).unwrap()[0]).unwrap();
@@ -29,7 +30,10 @@ fn branch_and_reordering() {
 }
 #[test]
 fn unknown_is_reported() {
-    let d = render(&parse(&T.replace("TEE\n", "UNKNOWN\n")).unwrap()[0]).unwrap();
+    // A checkout that turns the fixture into CRLF must not make the replacement a no-op.
+    let text = T.replace("\r\n", "\n");
+    assert!(text.contains("TEE\n"));
+    let d = render(&parse(&text.replace("TEE\n", "UNKNOWN\n")).unwrap()[0]).unwrap();
     assert!(d.warnings.iter().any(|w| w.contains("UNKNOWN")));
 }
 #[test]

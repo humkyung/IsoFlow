@@ -11,7 +11,13 @@ fn arrow_directions() {
         arrows[0].rsplit("</title>").next(),
         arrows[1].rsplit("</title>").next()
     );
-    assert_eq!(arrows[2].matches("fill='#0063c2'").count(), 2);
+    // Both ways: one head more than a one-way arrow.
+    let heads = |s: &str| {
+        let group = s.split("data-kind='FLOW-ARROW'").nth(1).unwrap();
+        let group = group.split("</g>").next().unwrap();
+        group.matches("<polyline").count()
+    };
+    assert_eq!((heads(&arrows[0]), heads(&arrows[2])), (1, 2));
     assert!(!arrows[3].contains("aux-"));
 }
 #[test]

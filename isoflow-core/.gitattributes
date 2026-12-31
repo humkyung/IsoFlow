@@ -1,0 +1,2 @@
+# 시험 입력(.pcf)을 글자 그대로 비교한다 - Windows 에서 CRLF 로 풀리면 시험이 저장소와 다른 입력을 본다
+* text=auto eol=lf
