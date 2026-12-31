@@ -1,6 +1,9 @@
 use super::*;
 fn classify(c: &Component) -> Option<&'static str> {
-    let key = c.skey.as_deref()?.trim();
+    let key = c.skey.as_deref().unwrap_or("").trim();
+    lookup(c, key).or_else(|| lookup(c, &crate::symbol::generic(key)?))
+}
+fn lookup(c: &Component, key: &str) -> Option<&'static str> {
     let desc = ["ITEM-DESCRIPTION", "TEXT", "ITEM-CODE"]
         .map(|k| attr(&c.attributes, k).unwrap_or(""))
         .join(" ")
@@ -8,10 +11,13 @@ fn classify(c: &Component) -> Option<&'static str> {
     let has = |v: &str| desc.contains(v);
     Some(match (c.kind.as_str(), key) {
         ("MISC-COMPONENT", "PL") => "PLUG",
-        ("MISC-COMPONENT", "OB") => "FIG8",
+        ("MISC-COMPONENT", "OB" | "SB") => "FIG8",
         ("MISC-COMPONENT", "SP") => "SPACER",
         ("TRAP-OFFSET", "TO**") => "TRAP",
         ("VALVE-ANGLE", "AV**") => "ANGLE",
+        ("VALVE-ANGLE", "AR**") => "RELIEF",
+        ("VALVE-3WAY" | "VALVE-4WAY", _) if c.centre.is_some() => "ANGLE",
+        ("FILTER", "FI**") => "FILTER",
         ("INSTRUMENT-ANGLE", "CA**") => "ANGLE-I",
         ("INSTRUMENT-3WAY", "C3**") => "3WAY",
         ("INSTRUMENT-RETURN", "IR**") => "RETURN",
@@ -21,7 +27,7 @@ fn classify(c: &Component) -> Option<&'static str> {
         ("LAPJOINT-STUBEND", "FLSE") => "LAP",
         ("REDUCER-CONCENTRIC-TEED", "CB**") => "RED-TEE",
         ("ELBOLET", "CE**") => "ELBOLET",
-        ("MISC-COMPONENT", "NC**" | "MC" | "ND**" | "NCFL" | "FX**" | "EX**")
+        ("MISC-COMPONENT", "NC**" | "MC" | "ND**" | "NCFL" | "FX**" | "EX**" | "")
         | ("MISC-COMPONENT-ANGLE", "ND**") => {
             if has("STEAM TRAP") {
                 "TRAP"
@@ -59,6 +65,12 @@ fn classify(c: &Component) -> Option<&'static str> {
                 "INJ"
             } else if has("SAMPLING") {
                 "SMP"
+            } else if key.starts_with("EX") {
+                // Bellows, also when the description does not say so.
+                "EXP"
+            } else if key.is_empty() {
+                // Neither a key nor a telling description: leave it to be reported as unknown.
+                return None;
             } else {
                 "OTHER"
             }
@@ -71,10 +83,10 @@ pub(super) fn draw(
     c: &Component,
     at: &impl Fn(Point) -> V,
     reverse: bool,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Warning>,
 ) -> Option<V> {
     let ty = classify(c)?;
-    let key = c.skey.as_deref()?.trim();
+    let key = c.skey.as_deref().unwrap_or("").trim();
     let pts = c.ports.iter().map(|p| at(p.point)).collect::<Vec<_>>();
     let mut x = *pts.first()?;
     let mut y = pts.get(1).copied().unwrap_or(x);
@@ -87,36 +99,56 @@ pub(super) fn draw(
     }
     let m = (x + y) * 0.5;
     let mut anchor = m;
+    let k = s.k;
     let u = if (y - x).len() < 0.01 {
         V(1., 0.)
     } else {
         (y - x).unit()
-    };
+    } * k;
     let n = u.normal();
     let p = |a: f64, b: f64| x + (y - x) * a + n * b;
-    let col = "#095d89";
+    let col = INK;
     let center = c.centre.map(at).unwrap_or(m);
-    let valve = matches!(ty, "ANGLE" | "ANGLE-I" | "3WAY");
+    let valve = matches!(ty, "ANGLE" | "ANGLE-I" | "3WAY" | "RELIEF");
     if valve {
         anchor = center
     }
-    writeln!(s.svg,"<g data-rest='{}' data-key='{key}' data-mid='{}' data-type='{ty}'><title>{key} {ty}</title>",c.line,anchor.xy()).unwrap();
+    writeln!(
+        s.svg,
+        "<g data-rest='{}' data-key='{2}' data-mid='{1}' data-type='{ty}'><title>{2} {ty}</title>",
+        c.line,
+        anchor.xy(),
+        escape(key)
+    )
+    .unwrap();
     match ty {
-        "ANGLE" | "ANGLE-I" | "3WAY" => {
+        "ANGLE" | "ANGLE-I" | "3WAY" | "RELIEF" => {
             for &q in &pts {
                 let d = (q - center).unit();
-                let z = d.normal() * 3.3;
-                let b = center + d * ((q - center).len() * 0.58).min(6.);
+                let z = d.normal() * (3.3 * k);
+                let b = center + d * ((q - center).len() * 0.62).min(8. * k);
                 s.line(q, b, 0.94, INK);
                 s.path(&[center, b + z, b - z, center], 0.65, col, "white");
             }
             s.circle(center, 1., col, col);
-            if ty != "ANGLE" {
-                let t = center + V(0., -9.);
+            if ty == "RELIEF" {
+                // Spring over the body, away from both nozzles.
+                let d = pts.iter().fold(V(0., 0.), |v, &q| v - (q - center).unit());
+                let d = if d.len() < 0.1 { V(0., -1.) } else { d.unit() } * k;
+                let zig = (0..=8)
+                    .map(|i| {
+                        let side = [0., 1., 0., -1.][i % 4];
+                        center + d * (1.5 + i as f64) + d.normal() * (1.8 * side)
+                    })
+                    .collect::<Vec<_>>();
+                s.path(&zig, 0.55, col, "none");
+                s.keep(center + d * 6., 3.5)
+            } else if ty != "ANGLE" {
+                let t = center + V(0., -9.) * k;
                 s.line(center, t, 0.5, col);
                 s.circle(t, 3., col, "white");
                 s.mid(t, 3., "I", col);
-                s.occupied.push((t, 3.))
+                s.keep(t, 3.)
             }
         }
         "STUB" | "PAD" => {
@@ -126,7 +158,7 @@ pub(super) fn draw(
                 s.line(p(0.12, -4.), p(0.12, 4.), 1.1, col)
             }
             s.circle(x, 1., INK, INK);
-            s.lines.push((x, y))
+            s.wall(x, y)
         }
         "PLUG" => {
             s.line(x, m, 1., INK);
@@ -161,14 +193,18 @@ pub(super) fn draw(
             s.circle(m, 3.1, col, if closed { col } else { "white" });
             if !closed && !open {
                 s.mid(m, 2.8, "NA", col);
-                warnings.push(format!("{} line {} state unspecified", key, c.line))
+                warnings.push(Warning::of(
+                    "state",
+                    c,
+                    format!("{} line {} state unspecified", key, c.line),
+                ))
             }
             if ty == "FIG8" {
                 s.circle(t, 3.1, col, if open { col } else { "white" })
             } else {
                 s.line(t - u * 2., t + u * 2., 1., col)
             }
-            s.occupied.push((t, 3.2));
+            s.keep(t, 3.2);
         }
         "LAP" => {
             for d in [-1., 1.] {
@@ -195,13 +231,13 @@ pub(super) fn draw(
                 "white",
             );
             anchor = m + n * 7.;
-            s.lines.push((x + n * 7., y + n * 7.))
+            s.wall(x + n * 7., y + n * 7.)
         }
         "DIAL" => {
-            let t = x + V(0., -9.);
+            let t = x + V(0., -9.) * k;
             s.line(x, t, 0.6, col);
             s.circle(t, 4., col, "white");
-            s.line(t, t + V(2., -2.), 0.55, col);
+            s.line(t, t + V(2., -2.) * k, 0.55, col);
             anchor = t
         }
 
@@ -257,7 +293,7 @@ pub(super) fn draw(
             );
             for &t in pts.iter().skip(2) {
                 s.line(m, t, 0.93, INK);
-                s.lines.push((m, t))
+                s.wall(m, t)
             }
             if ty != "RED-TEE" {
                 s.line(p(0., -5.), p(0., 5.), 0.8, col)
@@ -301,7 +337,11 @@ pub(super) fn draw(
             s.path(&[x, center, y], 0.9, INK, "none");
             anchor = center;
             let color = if ty == "OTHER" {
-                warnings.push(format!("{key} line {} generic symbol", c.line));
+                warnings.push(Warning::of(
+                    "symbol",
+                    c,
+                    format!("{key} line {} generic symbol", c.line),
+                ));
                 WARN
             } else {
                 col
@@ -316,7 +356,7 @@ pub(super) fn draw(
             s.mid(center, 2.8, tag, color);
         }
     }
-    s.occupied.push((anchor, 4.6));
+    s.keep(anchor, 4.6);
     s.svg.push_str("</g>");
     Some(anchor)
 }

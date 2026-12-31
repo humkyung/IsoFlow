@@ -37,3 +37,6 @@ Thumbs.db
 backend/src/main/resources/application-local.yml
 .env
 .env.local
+
+# 실제 프로젝트 도면과 PCF 를 두고 비교하는 자리다. 공개 저장소이므로 올리지 않는다.
+/examples/

@@ -6,21 +6,39 @@ fn family(key: &str) -> &str {
         _ => "",
     }
 }
-pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, warnings: &mut Vec<String>) {
+/// `stem` is the direction of the spindle on paper, if the PCF gives one.
+pub(super) fn draw(
+    s: &mut Sheet,
+    c: &Component,
+    x: V,
+    y: V,
+    stem: Option<V>,
+    warnings: &mut Vec<Warning>,
+) {
     let key = c.skey.as_deref().unwrap_or("").trim().to_ascii_uppercase();
     let k = family(&key);
     let m = (x + y) * 0.5;
-    let mut u = (y - x).unit();
+    let along = (y - x).unit() * s.k;
+    let mut u = along;
     if matches!(k, "CK" | "VC") {
         match attr(&c.attributes, "FLOW") {
             Some("2") => u = u * (-1.),
             Some("1") => {}
-            _ => warnings.push(format!("{} line {} verify flow", key, c.line)),
+            _ => warnings.push(Warning::of(
+                "flow",
+                c,
+                format!("{} line {} verify flow", key, c.line),
+            )),
         }
     }
     let n = u.normal();
-    let z = if n.1 > 0. { n * (-1.) } else { n };
-    let h = 8f64.min((y - x).len() * 0.48);
+    let z = match stem {
+        // Seen along the pipe the spindle would vanish in it.
+        Some(d) if (d.0 * n.1 - d.1 * n.0).abs() < 0.9 * s.k => d * s.k,
+        _ if n.1 > 0. => n * (-1.),
+        _ => n,
+    };
+    let h = 8f64.min((y - x).len() * 0.42 / s.k);
     let a = m - u * h;
     let b = m + u * h;
     writeln!(
@@ -30,8 +48,8 @@ pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, warnings: &mut Vec<
         m.xy()
     )
     .unwrap();
-    s.line(x, m - (y - x).unit() * h, 0.8, INK);
-    s.line(m + (y - x).unit() * h, y, 0.8, INK);
+    s.line(x, m - along * h, 1.06, INK);
+    s.line(m + along * h, y, 1.06, INK);
     let bar = |s: &mut Sheet, p: V| s.line(p + n * 5., p - n * 5., 0.68, INK);
     if matches!(k, "CK" | "VC") {
         let flow = attr(&c.attributes, "FLOW");
@@ -70,7 +88,7 @@ pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, warnings: &mut Vec<
             )
         }
         let tip = m + z * 9.;
-        s.lines.push((m, tip));
+        s.wall(m, tip);
         s.line(m, tip, 0.62, INK);
         if k != "VN" {
             s.line(tip - u * 4., tip + u * 4., 0.65, INK)
@@ -80,7 +98,11 @@ pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, warnings: &mut Vec<
             "VG" | "VY" => {
                 s.circle(m, 2.25, INK, INK);
                 if k == "VG" && description(c).to_ascii_uppercase().contains("GATE") {
-                    warnings.push(format!("{key}: GLOBE / GATE text"))
+                    warnings.push(Warning::of(
+                        "mismatch",
+                        c,
+                        format!("{key}: GLOBE / GATE text"),
+                    ))
                 }
             }
             "VB" => s.circle(m, 2.6, INK, "white"),
@@ -101,6 +123,16 @@ pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, warnings: &mut Vec<
                 INK,
                 "white",
             ),
+            // Diaphragm valve: a dome over the body.
+            "VD" => {
+                let dome = (0..=12)
+                    .map(|i| {
+                        let t = std::f64::consts::PI * i as f64 / 12.;
+                        m + u * (h * 0.8 * t.cos()) + z * (4.2 * t.sin())
+                    })
+                    .collect::<Vec<_>>();
+                s.path(&dome, 0.6, INK, "none")
+            }
             "VR" => {
                 for d in [3., 5., 7.] {
                     let t = m + z * d;
@@ -108,7 +140,7 @@ pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, warnings: &mut Vec<
                 }
             }
             _ => {
-                warnings.push(format!("VALVE {key} unverified"));
+                warnings.push(Warning::of("symbol", c, format!("VALVE {key} unverified")));
                 s.circle(m, 2., WARN, "white")
             }
         }
@@ -135,7 +167,7 @@ mod tests {
             c.attributes = vec![("FLOW".into(), f.into())];
             let mut sheet = Sheet::default();
             let mut w = vec![];
-            draw(&mut sheet, &c, V(0., 0.), V(20., 0.), &mut w);
+            draw(&mut sheet, &c, V(0., 0.), V(20., 0.), None, &mut w);
             assert_eq!(w.is_empty(), f != "0");
             results.push(sheet.svg)
         }

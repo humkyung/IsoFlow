@@ -28,9 +28,25 @@ pub fn resolve(kind: &str, key: &str) -> Symbol {
         _ => Catalogue,
     }
 }
+/// Catalogue form of a key that spells its end connection: `KABW` is `KA**`.
+/// Only for lookups that found no exact entry, because some full keys carry their own meaning.
+pub fn generic(key: &str) -> Option<String> {
+    let head = key.get(..2)?;
+    matches!(
+        key.get(2..),
+        Some("BW" | "SW" | "SC" | "FL" | "CP" | "PL" | "CL" | "GL")
+    )
+    .then(|| format!("{head}**"))
+}
 #[cfg(test)]
 mod tests {
     use super::{resolve, Symbol::*};
+    #[test]
+    fn connection_suffix() {
+        assert_eq!(super::generic("KABW").as_deref(), Some("KA**"));
+        assert_eq!(super::generic("KA**"), None);
+        assert_eq!(super::generic("OP"), None);
+    }
     #[test]
     fn same_key_different_components() {
         for k in ["EXFL", "EXBW"] {

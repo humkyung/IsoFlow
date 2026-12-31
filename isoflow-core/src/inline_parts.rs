@@ -1,13 +1,19 @@
 use super::*;
 pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, reverse: bool) -> bool {
-    let k = c.skey.as_deref().unwrap_or("");
+    let key = c.skey.as_deref().unwrap_or("").trim();
     let kind = c.kind.as_str();
+    let form = if matches!(kind, "CAP" | "INSTRUMENT") {
+        crate::symbol::generic(key)
+    } else {
+        None
+    };
+    let k = form.as_deref().unwrap_or(key);
     if !matches!(
         (kind, k),
         ("CAP", "KA**")
             | ("PIPE-FIXED", "FPPL" | "FPFL")
-            | ("INSTRUMENT", "II**" | "OP" | "SV**" | "CV**")
-    ) || c.ports.len() != 2
+            | ("INSTRUMENT", "II**" | "OP" | "SV**" | "CV**" | "MV**")
+    ) || !(1..=2).contains(&c.ports.len())
         || (y - x).len() < 0.01
     {
         return false;
@@ -18,14 +24,15 @@ pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, reverse: bool) -> b
         (x, y)
     };
     let m = (x + y) * 0.5;
-    let u = (y - x).unit();
+    let u = (y - x).unit() * s.k;
     let n = u.normal();
-    let l = (y - x).len();
-    let color = "#095d89";
+    let l = (y - x).len() / s.k;
+    let color = INK;
     let tag = attr(&c.attributes, "ITEM-CODE").unwrap_or("");
     writeln!(
         s.svg,
-        "<g data-p0='{kind}' data-key='{k}'><title>{kind} {k} {}</title>",
+        "<g data-p0='{kind}' data-key='{0}'><title>{kind} {0} {1}</title>",
+        escape(key),
         escape(tag)
     )
     .unwrap();
@@ -42,7 +49,7 @@ pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, reverse: bool) -> b
             }
             pts.push(x - n * r);
             s.path(&pts, 0.87, color, "white");
-            s.occupied.push((center, r));
+            s.keep(center, r);
         }
         "PIPE-FIXED" => {
             s.line(x, y, 1.06, INK);
@@ -99,14 +106,18 @@ pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, reverse: bool) -> b
                             .chain([t + u * 4.])
                             .collect::<Vec<_>>();
                         s.path(&pts, 0.55, color, "white")
+                    } else if k == "MV**" {
+                        s.circle(t, 2.9, color, "white");
+                        s.mid(t, 3.1, "M", color)
                     } else {
-                        s.rect(t - V(2.7, 2.7), 5.4, 5.4, color);
-                        s.mid(t, 3.1, "S", color)
+                        let r = 2.7 * s.k;
+                        s.rect(t - V(r, r), 2. * r, 2. * r, color);
+                        s.mid(t, 3.1, "S", "white")
                     }
-                    s.occupied.push((t, 4.));
+                    s.keep(t, 4.);
                 }
             }
-            s.occupied.push((m, 5.));
+            s.keep(m, 5.);
         }
     }
     s.svg.push_str("</g>");

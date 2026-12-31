@@ -2,6 +2,50 @@
 pub mod graph;
 pub mod symbol;
 pub type Point = [f64; 3];
+/// A drawing diagnostic. `code` and `item` are for callers that show it in their own words; `message` is for logs
+/// and the sheet. Derefs to the message.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Warning {
+    pub code: &'static str,
+    /// PCF line of the component, 0 when the diagnostic concerns the whole sheet.
+    pub line: usize,
+    pub item: String,
+    pub message: String,
+}
+impl Warning {
+    pub fn of(code: &'static str, c: &Component, message: String) -> Self {
+        Warning {
+            code,
+            line: c.line,
+            item: c.label().to_owned(),
+            message,
+        }
+    }
+    pub fn sheet(code: &'static str, message: String) -> Self {
+        Warning {
+            code,
+            line: 0,
+            item: String::new(),
+            message,
+        }
+    }
+}
+impl std::ops::Deref for Warning {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.message
+    }
+}
+impl std::borrow::Borrow<str> for Warning {
+    fn borrow(&self) -> &str {
+        &self.message
+    }
+}
+impl std::fmt::Display for Warning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
 #[derive(Debug, Default)]
 pub struct Pipeline {
     pub reference: String,
@@ -17,6 +61,33 @@ pub struct Component {
     pub location: Option<Port>,
     pub attributes: Vec<(String, String)>,
     pub line: usize,
+}
+impl Component {
+    fn attribute(&self, k: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|a| a.0 == k)
+            .map(|a| a.1.as_str())
+    }
+    /// What a reader calls this part.
+    pub fn label(&self) -> &str {
+        self.attribute("ITEM-DESCRIPTION")
+            .filter(|t| !t.is_empty())
+            .unwrap_or(&self.kind)
+    }
+    /// `MATERIAL-LIST EXCLUDE` parts are drawn and dimensioned but supplied elsewhere: never count them.
+    pub fn in_materials(&self) -> bool {
+        self.attribute("MATERIAL-LIST") != Some("EXCLUDE")
+    }
+    /// Parts of an adjoining line, shown broken for reference.
+    pub fn dotted(&self) -> bool {
+        self.attribute("STATUS")
+            .is_some_and(|v| v.starts_with("DOTTED"))
+    }
+    pub fn undimensioned(&self) -> bool {
+        self.attribute("STATUS")
+            .is_some_and(|v| v.ends_with("UNDIMENSIONED"))
+    }
 }
 #[derive(Debug)]
 pub struct Port {
