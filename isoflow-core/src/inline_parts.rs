@@ -1,5 +1,13 @@
 use super::*;
-pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, reverse: bool) -> bool {
+/// `stem` is the direction of the spindle on paper, if the PCF gives one.
+pub(super) fn draw(
+    s: &mut Sheet,
+    c: &Component,
+    x: V,
+    y: V,
+    reverse: bool,
+    stem: Option<V>,
+) -> bool {
     let key = c.skey.as_deref().unwrap_or("").trim();
     let kind = c.kind.as_str();
     let form = if matches!(kind, "CAP" | "INSTRUMENT") {
@@ -73,10 +81,24 @@ pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, reverse: bool) -> b
                     s.mid(m, 3.1, "I", color)
                 }
                 "OP" => {
-                    for sign in [-1., 1.] {
-                        s.line(m + n * (1.35 * sign), m + n * (5. * sign), 1.2, color)
+                    // Issued sheets draw the plate as a box with two lines across the flow.
+                    let h = 3.8_f64.min(l * 0.36);
+                    let at = |a: f64, b: f64| m + u * (h * a) + n * b;
+                    s.path(
+                        &[
+                            at(-1., -4.),
+                            at(1., -4.),
+                            at(1., 4.),
+                            at(-1., 4.),
+                            at(-1., -4.),
+                        ],
+                        0.68,
+                        color,
+                        "white",
+                    );
+                    for a in [-0.3, 0.3] {
+                        s.line(at(a, -4.), at(a, 4.), 0.68, color)
                     }
-                    s.circle(m + n * 6.2, 1.3, color, "white")
                 }
                 _ => {
                     let h = 5.0_f64.min(l * 0.43);
@@ -94,7 +116,12 @@ pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, reverse: bool) -> b
                         color,
                         "white",
                     );
-                    let z = if n.1 > 0. { n * (-1.) } else { n };
+                    let z = match stem {
+                        // Seen along the pipe the spindle would vanish in it.
+                        Some(d) if (d.0 * n.1 - d.1 * n.0).abs() < 0.9 * s.k => d * s.k,
+                        _ if n.1 > 0. => n * (-1.),
+                        _ => n,
+                    };
                     let t = m + z * 7.;
                     s.line(m, t, 0.55, color);
                     if k == "CV**" {

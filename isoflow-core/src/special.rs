@@ -1,6 +1,9 @@
 use super::*;
-fn classify(c: &Component) -> Option<&'static str> {
+fn classify(c: &Component, angle: bool) -> Option<&'static str> {
     let key = c.skey.as_deref().unwrap_or("").trim();
+    if angle && matches!(c.kind.as_str(), "VALVE" | "INSTRUMENT") {
+        return Some("ANGLE");
+    }
     lookup(c, key).or_else(|| lookup(c, &crate::symbol::generic(key)?))
 }
 fn lookup(c: &Component, key: &str) -> Option<&'static str> {
@@ -19,6 +22,8 @@ fn lookup(c: &Component, key: &str) -> Option<&'static str> {
         ("VALVE-3WAY" | "VALVE-4WAY", _) if c.centre.is_some() => "ANGLE",
         ("FILTER", "FI**") => "FILTER",
         ("INSTRUMENT-ANGLE", "CA**") => "ANGLE-I",
+        // Relief and pressure control valves: issued sheets show the body and tell them by their tag.
+        ("INSTRUMENT-ANGLE", "RA**") => "ANGLE",
         ("INSTRUMENT-3WAY", "C3**") => "3WAY",
         ("INSTRUMENT-RETURN", "IR**") => "RETURN",
         ("INSTRUMENT-DIAL", "IDPL") => "DIAL",
@@ -78,14 +83,28 @@ fn lookup(c: &Component, key: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+/// Function letters of an instrument tag, such as `TI` of `TI-0101`.
+pub(super) fn letters(c: &Component) -> Option<&str> {
+    let tag = attr(&c.attributes, "TAG")
+        .filter(|t| !t.trim().is_empty())
+        .or(attr(&c.attributes, "ITEM-CODE"))?
+        .trim();
+    let n = tag
+        .find(|v: char| !v.is_ascii_uppercase())
+        .unwrap_or(tag.len());
+    (1..=4).contains(&n).then(|| &tag[..n])
+}
+/// `out` is where a part with one end points to; `angle` tells a body whose legs do not lie in line.
 pub(super) fn draw(
     s: &mut Sheet,
     c: &Component,
     at: &impl Fn(Point) -> V,
     reverse: bool,
+    out: V,
+    angle: bool,
     warnings: &mut Vec<Warning>,
 ) -> Option<V> {
-    let ty = classify(c)?;
+    let ty = classify(c, angle)?;
     let key = c.skey.as_deref().unwrap_or("").trim();
     let pts = c.ports.iter().map(|p| at(p.point)).collect::<Vec<_>>();
     let mut x = *pts.first()?;
@@ -123,14 +142,15 @@ pub(super) fn draw(
     .unwrap();
     match ty {
         "ANGLE" | "ANGLE-I" | "3WAY" | "RELIEF" => {
+            // Each leg is a triangle from the corner to its end, as on issued sheets.
             for &q in &pts {
                 let d = (q - center).unit();
-                let z = d.normal() * (3.3 * k);
-                let b = center + d * ((q - center).len() * 0.62).min(8. * k);
+                let l = (q - center).len().min(14. * k);
+                let z = d.normal() * (l * 0.27).min(3.3 * k);
+                let b = center + d * l;
                 s.line(q, b, 0.94, INK);
-                s.path(&[center, b + z, b - z, center], 0.65, col, "white");
+                s.path(&[center, b + z, b - z, center], 0.68, col, "white");
             }
-            s.circle(center, 1., col, col);
             if ty == "RELIEF" {
                 // Spring over the body, away from both nozzles.
                 let d = pts.iter().fold(V(0., 0.), |v, &q| v - (q - center).unit());
@@ -234,10 +254,17 @@ pub(super) fn draw(
             s.wall(x + n * 7., y + n * 7.)
         }
         "DIAL" => {
-            let t = x + V(0., -9.) * k;
-            s.line(x, t, 0.6, col);
-            s.circle(t, 4., col, "white");
-            s.line(t, t + V(2., -2.) * k, 0.55, col);
+            // It stands on the end of its pipe and goes on from there.
+            let d = (if pts.len() > 1 { y } else { out } - x).unit() * k;
+            let t = x + d * 11.;
+            s.line(x, t, 0.9, col);
+            s.circle(t, 5.6, col, "white");
+            match letters(c) {
+                Some(tag) => s.mid(t, 4.6, tag, col),
+                None => s.line(t, t + V(2.4, -2.4) * k, 0.55, col),
+            }
+            s.wall(x, t);
+            s.keep(t, 5.6);
             anchor = t
         }
 
@@ -370,15 +397,15 @@ mod tests {
             skey: Some("NC**".into()),
             ..Default::default()
         };
-        assert_eq!(classify(&c), Some("OTHER"));
+        assert_eq!(classify(&c, false), Some("OTHER"));
         c.attributes
             .push(("ITEM-DESCRIPTION".into(), "Pilot Sprinkler".into()));
-        assert_eq!(classify(&c), Some("SPRINKLER"));
+        assert_eq!(classify(&c, false), Some("SPRINKLER"));
         c.attributes[0].1 = "Steam trap SP02-6501".into();
-        assert_eq!(classify(&c), Some("TRAP"));
+        assert_eq!(classify(&c, false), Some("TRAP"));
         c.attributes[0].1 = "Bell mouth SP12".into();
-        assert_eq!(classify(&c), Some("BELL"));
+        assert_eq!(classify(&c, false), Some("BELL"));
         c.kind = "VALVE".into();
-        assert_eq!(classify(&c), None);
+        assert_eq!(classify(&c, false), None);
     }
 }

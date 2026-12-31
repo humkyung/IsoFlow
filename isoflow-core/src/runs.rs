@@ -57,8 +57,19 @@ struct Leg {
     away: bool,
 }
 /// An angle valve turns within its body. The pipe ends at its weld, and its legs are measured by themselves.
-fn alone(c: &Component) -> bool {
-    c.kind.starts_with("VALVE") && corner(c).is_some()
+/// A control or relief valve comes as an instrument and is measured alike.
+/// Some exporters put the centre on one end: that is no turn.
+pub(super) fn alone(c: &Component) -> bool {
+    (c.kind.starts_with("VALVE") || c.kind.starts_with("INSTRUMENT"))
+        && corner(c).is_some_and(|q| c.ports.iter().all(|t| dist(t.point, q) > graph::TOL_MM))
+}
+/// Has a valve body: a valve, or an instrument that works one.
+fn valve(c: &Component) -> bool {
+    c.kind == "VALVE"
+        || c.kind == "INSTRUMENT"
+            && c.skey
+                .as_deref()
+                .is_some_and(|k| ["CV", "MV", "SV"].iter().any(|v| k.starts_with(v)))
 }
 /// Shorter than this a plate between flanges is measured with its joint, as a gasket is.
 const PLATE: f64 = 50.;
@@ -322,7 +333,7 @@ fn measure(
     let centred = |n: usize| {
         let c = part(n);
         let i = legs[chain[n].0].part;
-        let has = c.kind == "VALVE"
+        let has = valve(c)
             && sorts[n] == Sort::Item
             && !c.skey.as_deref().is_some_and(|k| k.starts_with("CK"));
         let flanged = || {
