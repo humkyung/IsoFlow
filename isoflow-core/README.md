@@ -20,7 +20,7 @@ The iso executable takes one UTF-8 PCF path. Parse failures return a nonzero exi
 The parser targets MarkupFlow writer records, not arbitrary ISOGEN dialects. Open ends and ambiguous hosts require review. No Java runtime is used by the CLI.
 
 
-The renderer puts a line on as few A3 sheets as stay readable: at most 20 cuts and 15 material rows each, fewer when labels would cover each other. Runs are partitioned at graph joints. Sheet references Mxx point to the adjacent sheet. The CLI writes the first SVG at the requested path and additional sheets with -02, -03 suffixes. Use an empty output directory to avoid stale pages. The MATERIALS appendix is skipped. Costing, complete SKEY coverage and collision-free annotation placement are outside this review build. Keep real project files and rendered reports local.
+The renderer puts a line on as few A3 sheets as stay readable: at most 20 cuts and 15 material rows each, fewer when labels would cover each other. A branch of up to eight parts stays on one sheet. Runs are partitioned at graph joints. Sheet references Mxx point to the adjacent sheet. The CLI writes the first SVG at the requested path and additional sheets with -02, -03 suffixes. Use an empty output directory to avoid stale pages. The MATERIALS appendix is skipped. Costing, complete SKEY coverage and collision-free annotation placement are outside this review build. Keep real project files and rendered reports local.
 
 
 ## Sheet layout and audit
@@ -30,14 +30,26 @@ Every label has many candidate places; the cheapest combination without covering
 
 Run cargo run --release --example compare from this directory with the PCFs in ../examples to produce output/p0/after/result.tsv and a tab-delimited SVG stream in pages.dat. The batch checks component counts and nonfinite geometry. Sheet warnings, especially unrendered items, are not fabrication approvals.
 
+## Comparing with issued drawings
+~~~sh
+cargo build --release --offline --bin iso
+python tools/compare_issued.py ../examples/IDF > target/issued.txt
+python tools/measure.py ../examples/PCF
+~~~
+
+`compare_issued.py` takes pairs of `<name>.idf` and `<name>.i01` (MicroStation V7) from one folder, draws each line from its IDF and compares cut lengths, dimensions, material rows, elevations and slopes with the issued sheet. `measure.py` reports time and peak memory, first runs and warm runs apart. Both print counts for the release criteria; the folder and the results stay out of the repository. Rules found this way are kept by `tests/strings.rs`, with made-up values.
+
 ## Conventions taken from issued ISOGEN sheets
-- Flanges, gaskets and couplings are dimensioned together with their pipe. Turns, branch outlets, valves and a weld between two pipes divide a dimension. Values are whole millimetres.
+- A straight run is dimensioned between turns, branches, the centres of welded valves, free ends and the point where an adjoining line begins. Values are whole millimetres.
+- What lies inside that length gets a second string nearer the pipe: faces of bolted joints, supports, the larger end of an eccentric reducer, and the cut between two pipes. What is left behind the last support is not written, since the overall length gives it. A flanged valve divides the outer string at its centre and shows its length in the inner one.
+- Concentric reducers, couplings, check valves and thin plates between flanges are passed. An angle valve is measured by itself. An eccentric reducer counts with its length along the pipe. A branch that follows no plant axis gets the two legs of its box even without a pipe, since nothing else says how the tee is turned. A gasket without dimension counts for nothing, so the parts add up to the overall length.
+- Two cuts in line have no example in the issued sheets: writing both cuts and the overall length is our choice.
 - Every cut carries its mark `<n>` on the pipe and in the cut list. Marks run on through all sheets.
-- Line ends carry their coordinates, and the reference of the line or equipment they meet. Elevations are written once where the line changes level.
-- A run that follows no plant axis is boxed with a hatch and its legs are dimensioned. A nearly horizontal run gets its slope instead.
+- Line ends carry their coordinates, and the reference of the line or equipment they meet. When the adjoining part is shown, the reference stands where our line ends, once. Elevations are written once where the line changes level.
+- A run that follows no plant axis is boxed with a hatch and its legs are dimensioned. A nearly horizontal run gets its slope instead, taken over the whole run because rounded coordinates make that of one short pipe useless.
 - `MATERIAL-LIST EXCLUDE` parts are drawn but not listed. `STATUS DOTTED...` parts are broken lines, and `UNDIMENSIONED` ones carry no dimension.
 - Item numbers are written in small boxes, with F, G and B before flanges, gaskets and bolts. A bolted joint has one arrow for all three.
 - Dimensions stand off along a plant axis with extension lines. The bore is written once per size.
-- The material list is grouped: pipe, fittings, flanges, gaskets and bolts, valves and in-line items.
+- The material list is grouped: pipe, fittings, flanges, gaskets and bolts, valves and in-line items. The size of an outlet names its header first (`12 x 2`). An instrument carries its `TAG`.
 - A name on more than three supports is a type: written once with `(TYP.)`.
 - There is no weight column and no dimension to building columns, unlike the reference sheets: the PCF has neither.

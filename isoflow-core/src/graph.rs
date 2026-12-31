@@ -10,6 +10,8 @@ pub struct Graph {
     pub warnings: Vec<Warning>,
 }
 pub const TOL_MM: f64 = 0.001;
+/// How far an outlet's centre may lie beside the axis of its header.
+const OFF_AXIS_MM: f64 = 0.5;
 type Cell = (i64, i64, i64);
 fn close(a: Point, b: Point) -> bool {
     a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>() <= TOL_MM * TOL_MM
@@ -109,7 +111,9 @@ pub fn build(p: &Pipeline) -> Graph {
                     .filter_map(|(id, j)| {
                         let (a, b) = j[0];
                         let port = &p.components[a].ports[b];
-                        (j.len() == 1
+                        // The adjoining part may be there too, drawn for reference.
+                        let ends = j.iter().filter(|m| !p.components[m.0].dotted()).count() <= 1;
+                        (ends
                             && close(loc.point, port.point)
                             && (loc.bore == 0.0 || (port.bore - loc.bore).abs() <= 1e-6))
                             .then_some(id)
@@ -147,23 +151,29 @@ pub fn build(p: &Pipeline) -> Graph {
                 ));
                 continue;
             };
-            let hosts: Vec<_> = p
-                .components
-                .iter()
-                .enumerate()
-                .filter_map(|(j, h)| {
+            let within = |off: f64| -> Vec<usize> {
+                let on = |h: &crate::Component| {
                     if h.kind != "PIPE" || h.ports.len() != 2 {
-                        return None;
+                        return false;
                     }
                     let (a, b) = (h.ports[0].point, h.ports[1].point);
                     let v: Point = std::array::from_fn(|k| b[k] - a[k]);
                     let t = (0..3).map(|k| (at[k] - a[k]) * v[k]).sum::<f64>()
                         / v.iter().map(|x| x * x).sum::<f64>();
-                    ((0.0..=1.0).contains(&t)
-                        && close(at, std::array::from_fn(|k| a[k] + t * v[k])))
-                    .then_some(j)
-                })
-                .collect();
+                    let d = (0..3)
+                        .map(|k| (at[k] - a[k] - t * v[k]).powi(2))
+                        .sum::<f64>();
+                    (0.0..=1.0).contains(&t) && d <= off * off
+                };
+                (0..p.components.len())
+                    .filter(|&j| on(&p.components[j]))
+                    .collect()
+            };
+            // On a sloped header a centre written to a hundredth of a millimetre is not quite on the line.
+            let mut hosts = within(TOL_MM);
+            if hosts.is_empty() {
+                hosts = within(OFF_AXIS_MM)
+            }
             // Some exporters cut the header at every outlet, and an outlet may sit on a cap or a turn.
             // Parts that all end at the outlet's centre are joined there, so any of them can carry it.
             let ends_here = |j: usize| {

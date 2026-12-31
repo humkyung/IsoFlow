@@ -34,10 +34,17 @@ fn seat(
     g: &graph::Graph,
     j: usize,
     q: Point,
-    at: &impl Fn(Point) -> V,
+    lay: &layout::Layout,
 ) -> Option<(f64, V, V)> {
+    let at = |q: Point| lay.at(q);
     let h = &p.components[j];
     let start = h.ports[0].point;
+    let feet = lay.feet.get(&j).map_or(&[][..], |v| v);
+    let foot = layout::foot(q, h);
+    if let Some(&t) = feet.iter().find(|t| dist(**t, foot) <= 1.) {
+        let u = (at(h.ports[1].point) - at(start)).unit();
+        return Some((dist(q, foot), at(t), u));
+    }
     let mut segs = vec![];
     if let Some(m) = h.centre {
         segs.extend(h.ports.iter().map(|t| (m, t.point)))
@@ -50,6 +57,7 @@ fn seat(
                 }
             }
         }
+        seq.extend(feet);
         seq.extend(h.ports.iter().skip(1).map(|t| t.point));
         seq.sort_by(|a, b| dist(start, *a).total_cmp(&dist(start, *b)));
         segs.extend(seq.windows(2).map(|w| (w[0], w[1])));
@@ -77,10 +85,10 @@ pub(super) fn draw(
     p: &Pipeline,
     g: &graph::Graph,
     page: &layout::Page,
-    at: &impl Fn(Point) -> V,
-    turn: usize,
+    lay: &layout::Layout,
     warnings: &mut Vec<Warning>,
 ) -> Vec<(V, V, Vec<String>)> {
+    let (at, turn) = (|q: Point| lay.at(q), lay.turn);
     let mut names: Vec<(V, V, Vec<String>)> = vec![];
     for &i in &page.ids {
         let c = &p.components[i];
@@ -96,7 +104,7 @@ pub(super) fn draw(
             continue;
         };
         let q = c.location.as_ref().unwrap().point;
-        let seat = seat(p, g, j, q, at);
+        let seat = seat(p, g, j, q, lay);
         let (d, a, u) = seat.unwrap_or((dist(q, p.components[j].ports[0].point), at(q), V(1., 0.)));
         if d > 1.0 {
             warnings.push(note(format!("{k} line {} offset {:.1}", c.line, d)));

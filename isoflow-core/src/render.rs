@@ -176,11 +176,19 @@ fn nps(b: f64) -> String {
         None => qty(b),
     }
 }
-/// `6 x 4` for a part that joins two sizes.
+/// `6 x 4` for a part that joins two sizes, the larger first. An outlet is ordered by its header too.
 fn size(c: &Component) -> String {
+    let mut bores: Vec<f64> = c.ports.iter().map(|p| p.bore).collect();
+    if c.kind == "OLET" {
+        bores.extend(c.centre_bore)
+    }
+    // A tee keeps its header before its branch.
+    if !matches!(c.kind.as_str(), "TEE" | "CROSS") {
+        bores.sort_by(|a, b| b.total_cmp(a))
+    }
     let mut out: Vec<String> = vec![];
-    for p in &c.ports {
-        let t = nps(p.bore);
+    for bore in bores {
+        let t = nps(bore);
         if !out.contains(&t) {
             out.push(t)
         }
@@ -474,27 +482,6 @@ fn sheet(
             joints.insert(*port, j);
         }
     }
-    // A run is measured to the centre of the turn or branch it ends in.
-    let end = |i: usize, k: usize| {
-        let c = &p.components[i];
-        for &(a, _) in joints[&(i, k)] {
-            let other = &p.components[a];
-            if a != i && (is_bend(other) || other.kind == "TEE") {
-                if let Some(t) = other.centre {
-                    return (
-                        t,
-                        if page.ids.contains(&a) {
-                            at(t)
-                        } else {
-                            let q = c.ports[k].point;
-                            at(q) + project(diff(t, q), turn).unit() * layout::BEND
-                        },
-                    );
-                }
-            }
-        }
-        (c.ports[k].point, at(c.ports[k].point))
-    };
     s.svg.push_str("<svg xmlns='http://www.w3.org/2000/svg' width='420mm' height='297mm' viewBox='0 0 420 297' font-family='Helvetica' stroke-linejoin='round' stroke-linecap='round'>\n");
     s.rect(V(0., 0.), 420., 297., "white");
     let north = project([0., 1., 0.], turn).unit();
@@ -534,6 +521,11 @@ fn sheet(
             let [a, b] = [0, 1].map(|k| p.components[i].ports[k].point);
             (i, at(a), at(b), depth(a, turn), depth(b, turn))
         })
+        .collect();
+    let runs = runs::split(p, graph, &page.ids, &lay.feet, &at, turn);
+    let falls: HashMap<usize, Point> = runs
+        .iter()
+        .flat_map(|r| r.pipes.iter().filter_map(|&i| Some((i, r.fall?))))
         .collect();
     let mut bores: BTreeSet<String> = BTreeSet::new();
     let mut levels = BTreeSet::new();
@@ -644,7 +636,7 @@ fn sheet(
                 if !text.is_empty() {
                     texts.push(place::run(x, y, text, bill.tag(i)))
                 }
-                if let Some(t) = notes::slope(diff(b, a)) {
+                if let Some(t) = notes::slope(falls.get(&i).copied().unwrap_or(diff(b, a))) {
                     texts.push(place::run(x, y, t, None))
                 }
                 // The size once, on the longest pipe that has it.
@@ -896,36 +888,20 @@ fn sheet(
     let axes = lay.axes();
     let middle = V(158., 137.);
     let mut dims: Vec<Label> = vec![];
-    for run in runs::split(p, graph, &page.ids) {
-        let [(i, k), (j, l)] = run.ends;
-        let (a, b) = (end(i, k), end(j, l));
-        // A lone gasket between two valves carries no useful length.
-        if run.ids.iter().all(|&i| p.components[i].kind == "GASKET") {
-            continue;
-        }
-        let mut stops = vec![a];
-        stops.extend(
-            runs::outlets(p, graph, &run, a.0, b.0)
-                .into_iter()
-                .map(|q| (q, at(q))),
-        );
-        stops.push(b);
-        for w in stops.windows(2) {
-            if (w[1].1 - w[0].1).len() > 0.5 {
+    for run in &runs {
+        for t in &run.spans {
+            if (t.b - t.a).len() > 0.5 {
                 dims.push(place::dimension(
-                    w[0].1,
-                    w[1].1,
-                    dist(w[0].0, w[1].0),
-                    &axes,
-                    middle,
+                    t.a, t.b, t.length, &axes, middle, t.overall,
                 ))
             }
         }
-        for (x, y, l) in s.skew_box(a.1, b.1, diff(b.0, a.0), turn) {
-            dims.push(place::dimension(x, y, l, &axes, middle))
+        let [a, b] = run.ends;
+        for (x, y, l) in s.skew_box(a, b, run.along, turn) {
+            dims.push(place::dimension(x, y, l, &axes, middle, false))
         }
     }
-    let mut names = accessories::draw(s, p, graph, page, &at, turn, &mut warnings);
+    let mut names = accessories::draw(s, p, graph, page, &lay, &mut warnings);
     // A name on many supports is a type, not a tag: written once, as drafters do.
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     for name in names.iter().flat_map(|t| &t.2) {
@@ -967,18 +943,25 @@ fn sheet(
     for (pt, lines, goes_on) in &terminals {
         let pos = at(*pt);
         // Out of the piping on this sheet.
+        let here = |c: &Component| c.ports.iter().position(|t| dist(t.point, *pt) < 0.002);
         let dir = page.ids.iter().find_map(|&k| {
             let c = &p.components[k];
-            if !is_line(c) || c.kind == "WELD" {
+            if !is_line(c) || c.kind == "WELD" || c.dotted() {
                 return None;
             }
-            let b = c.ports.iter().position(|t| dist(t.point, *pt) < 0.002)?;
+            let b = here(c)?;
             let v = c
                 .centre
                 .or_else(|| c.ports.get(1 - b.min(1)).map(|x| x.point))?;
             Some((pos - at(v)).unit())
         });
-        if let (true, Some(d)) = (*goes_on, dir) {
+        // Where the adjoining part itself is drawn, it shows how the line goes on.
+        let shown = page
+            .ids
+            .iter()
+            .map(|&k| &p.components[k])
+            .any(|c| c.dotted() && here(c).is_some());
+        if let (true, false, Some(d)) = (*goes_on, shown, dir) {
             writeln!(s.svg, "<g stroke-dasharray='1.6 1.2'>").unwrap();
             s.line(pos + d * 1.2, pos + d * 8., 0.25, INK);
             s.svg.push_str("</g>\n");
@@ -989,7 +972,7 @@ fn sheet(
         levels.insert(notes::elevation(pt[2]));
         // Beside the continuation, not over it.
         let away = dir.map_or(V(1., 0.), |d| {
-            if *goes_on {
+            if *goes_on || shown {
                 (d + d.normal() * 0.8).unit()
             } else {
                 d
@@ -1000,6 +983,10 @@ fn sheet(
     for r in remarks {
         let c = &p.components[r.part];
         let mut lines = r.lines;
+        // An instrument is known by its tag, not by its description.
+        if let Some(tag) = attr(&c.attributes, "TAG").filter(|t| !t.trim().is_empty()) {
+            lines.insert(0, fit(tag.trim(), H, 40.).0)
+        }
         // Elevation where the line changes level, once per level.
         if let Some(q) = c
             .centre

@@ -60,10 +60,12 @@ impl Sheet {
     pub(super) fn skew_box(&mut self, x: V, y: V, d: Point, turn: usize) -> Vec<(V, V, f64)> {
         let legs = skew(d);
         let full = project(d, turn).len();
-        if legs.is_empty() || full < 1e-6 || (y - x).len() < 8. {
+        // The leg of a fitting is 5.2 mm on paper and still gets its box, but no room for a hatch.
+        let long = (y - x).len();
+        if legs.is_empty() || full < 1e-6 || long < 5. {
             return vec![];
         }
-        let k = (y - x).len() / full;
+        let k = long / full;
         let mut out = vec![];
         let mut q = x;
         for leg in &legs {
@@ -85,7 +87,7 @@ impl Sheet {
         let step = 1.1 / (corner - x).len().max(1.1);
         for i in 1..=8 {
             let t = 0.06 + i as f64 * step;
-            if t < 0.6 {
+            if t < 0.6 && long > 8. {
                 self.line(x + (corner - x) * t, x + (y - x) * t, 0.1, INK)
             }
         }
