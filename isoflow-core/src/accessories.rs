@@ -1,12 +1,5 @@
 //! Records without ports: supports, flow arrows, bolts and marked ends. They sit on the pipe they belong to.
 use super::*;
-pub(super) fn known(c: &Component) -> bool {
-    c.ports.is_empty()
-        && matches!(
-            c.kind.as_str(),
-            "BOLT" | "FLOW-ARROW" | "SUPPORT" | "END-POSITION-OPEN" | "END-POSITION-CLOSED"
-        )
-}
 pub(super) fn host(p: &Pipeline, c: &Component) -> Option<usize> {
     let q = c.location.as_ref()?.point;
     let master = attr(&c.attributes, "MASTER-COMPONENT-IDENTIFIER");
@@ -92,7 +85,7 @@ pub(super) fn draw(
     let mut names: Vec<(V, V, Vec<String>)> = vec![];
     for &i in &page.ids {
         let c = &p.components[i];
-        if !known(c) {
+        if !crate::symbol::accessory(c) {
             continue;
         }
         let k = c.kind.as_str();

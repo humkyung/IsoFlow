@@ -2,7 +2,10 @@
 //! welded valves and free ends. Bolted faces and supports get a second string inside that length, because the overall
 //! length alone does not place them, and theirs alone does not give the overall length.
 use super::*;
-use crate::graph::Graph;
+use crate::{
+    graph::Graph,
+    symbol::{angled as alone, corner},
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Why a dimension starts or ends at a place.
@@ -56,13 +59,6 @@ struct Leg {
     /// Drawn on another sheet.
     away: bool,
 }
-/// An angle valve turns within its body. The pipe ends at its weld, and its legs are measured by themselves.
-/// A control or relief valve comes as an instrument and is measured alike.
-/// Some exporters put the centre on one end: that is no turn.
-pub(super) fn alone(c: &Component) -> bool {
-    (c.kind.starts_with("VALVE") || c.kind.starts_with("INSTRUMENT"))
-        && corner(c).is_some_and(|q| c.ports.iter().all(|t| dist(t.point, q) > graph::TOL_MM))
-}
 /// Has a valve body: a valve, or an instrument that works one.
 fn valve(c: &Component) -> bool {
     c.kind == "VALVE"
@@ -83,13 +79,6 @@ fn unit(a: Point, b: Point) -> Point {
 }
 fn cos(u: Point, v: Point) -> f64 {
     u.iter().zip(v).map(|(x, y)| x * y).sum()
-}
-/// The corner of a part that turns or branches.
-fn corner(c: &Component) -> Option<Point> {
-    let q = c.centre?;
-    let bent = c.ports.len() != 2
-        || cos(unit(q, c.ports[0].point), unit(q, c.ports[1].point)).abs() < 0.9999;
-    bent.then_some(q)
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Sort {

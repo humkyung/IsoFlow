@@ -1,6 +1,7 @@
 //! MarkupFlow PCF subset. Positions in mm, nominal bore in inches.
 pub mod graph;
 pub mod symbol;
+pub mod symbol_catalog;
 pub type Point = [f64; 3];
 /// A drawing diagnostic. `code` and `item` are for callers that show it in their own words; `message` is for logs
 /// and the sheet. Derefs to the message.

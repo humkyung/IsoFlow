@@ -1,5 +1,6 @@
 use super::*;
-/// `stem` is the direction of the spindle on paper, if the PCF gives one.
+/// `k` is the key whose symbol is drawn and `stem` the direction of the spindle on paper, if the PCF gives one.
+/// False if the ends fall together on paper.
 pub(super) fn draw(
     s: &mut Sheet,
     c: &Component,
@@ -7,26 +8,14 @@ pub(super) fn draw(
     y: V,
     reverse: bool,
     stem: Option<V>,
+    k: &str,
 ) -> bool {
     let key = c.skey.as_deref().unwrap_or("").trim();
     let kind = c.kind.as_str();
-    let form = if matches!(kind, "CAP" | "INSTRUMENT") {
-        crate::symbol::generic(key)
-    } else {
-        None
-    };
-    let k = form.as_deref().unwrap_or(key);
-    if !matches!(
-        (kind, k),
-        ("CAP", "KA**")
-            | ("PIPE-FIXED", "FPPL" | "FPFL")
-            | ("INSTRUMENT", "II**" | "OP" | "SV**" | "CV**" | "MV**")
-    ) || !(1..=2).contains(&c.ports.len())
-        || (y - x).len() < 0.01
-    {
+    if (y - x).len() < 0.01 {
         return false;
     }
-    let (x, y) = if reverse && kind == "CAP" {
+    let (x, y) = if reverse && k == "KA**" {
         (y, x)
     } else {
         (x, y)
@@ -44,8 +33,8 @@ pub(super) fn draw(
         escape(tag)
     )
     .unwrap();
-    match kind {
-        "CAP" => {
+    match k {
+        "KA**" => {
             let r = 4.0_f64.min(l * 0.7);
             let center = y - u * r;
             s.line(x, x + n * r, 0.65, INK);
@@ -59,7 +48,7 @@ pub(super) fn draw(
             s.path(&pts, 0.87, color, "white");
             s.keep(center, r);
         }
-        "PIPE-FIXED" => {
+        "FPPL" | "FPFL" => {
             s.line(x, y, 1.06, INK);
             for (a, d) in [(x, u), (y, u * (-1.))] {
                 if k == "FPFL" {

@@ -1,11 +1,5 @@
 use super::*;
-// Alias ISOGEN Symbol Keys pp. 82-85. Keep PCF family and connection suffix separate.
-fn family(key: &str) -> &str {
-    match key.get(2..) {
-        Some("**" | "FL" | "BW" | "SW" | "SC" | "CP" | "PL" | "CL" | "GL") => &key[..2],
-        _ => "",
-    }
-}
+/// `k` is the first two letters of the key whose symbol is drawn, empty for a valve of unknown type.
 /// `stem` is the direction of the spindle on paper, if the PCF gives one.
 pub(super) fn draw(
     s: &mut Sheet,
@@ -13,10 +7,10 @@ pub(super) fn draw(
     x: V,
     y: V,
     stem: Option<V>,
+    k: &str,
     warnings: &mut Vec<Warning>,
 ) {
     let key = c.skey.as_deref().unwrap_or("").trim().to_ascii_uppercase();
-    let k = family(&key);
     let m = (x + y) * 0.5;
     let along = (y - x).unit() * s.k;
     let mut u = along;
@@ -90,16 +84,7 @@ pub(super) fn draw(
         }
         match k {
             "VT" | "VV" => {}
-            "VG" | "VY" => {
-                s.circle(m, 2.25, INK, INK);
-                if k == "VG" && description(c).to_ascii_uppercase().contains("GATE") {
-                    warnings.push(Warning::of(
-                        "mismatch",
-                        c,
-                        format!("{key}: GLOBE / GATE text"),
-                    ))
-                }
-            }
+            "VG" | "VY" => s.circle(m, 2.25, INK, INK),
             "VB" => s.circle(m, 2.6, INK, "white"),
             "VP" => s.path(
                 &[
@@ -134,10 +119,7 @@ pub(super) fn draw(
                     s.line(t - u * 2. - z, t + u * 2. + z, 0.55, INK)
                 }
             }
-            _ => {
-                warnings.push(Warning::of("symbol", c, format!("VALVE {key} unverified")));
-                s.circle(m, 2., WARN, "white")
-            }
+            _ => s.circle(m, 2., WARN, "white"),
         }
     }
     s.svg.push_str("</g>");
@@ -145,12 +127,6 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn family_suffix() {
-        assert_eq!(family("VG**"), "VG");
-        assert_eq!(family("VTFL"), "VT");
-        assert_eq!(family("VXYZ"), "");
-    }
     #[test]
     fn reverse_check() {
         let mut c = Component {
@@ -162,7 +138,7 @@ mod tests {
             c.attributes = vec![("FLOW".into(), f.into())];
             let mut sheet = Sheet::default();
             let mut w = vec![];
-            draw(&mut sheet, &c, V(0., 0.), V(20., 0.), None, &mut w);
+            draw(&mut sheet, &c, V(0., 0.), V(20., 0.), None, "CK", &mut w);
             assert_eq!(w.is_empty(), f != "0");
             results.push(sheet.svg)
         }
@@ -179,7 +155,15 @@ mod tests {
             };
             let mut sheet = Sheet::default();
             let mut w = vec![];
-            draw(&mut sheet, &c, V(0., 0.), V(20., 0.), None, &mut w);
+            draw(
+                &mut sheet,
+                &c,
+                V(0., 0.),
+                V(20., 0.),
+                None,
+                &key[..2],
+                &mut w,
+            );
             (sheet.svg, w.len())
         };
         let cone = |s: &str| {

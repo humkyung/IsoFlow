@@ -1,89 +1,4 @@
 use super::*;
-fn classify(c: &Component, angle: bool) -> Option<&'static str> {
-    let key = c.skey.as_deref().unwrap_or("").trim();
-    if angle && matches!(c.kind.as_str(), "VALVE" | "INSTRUMENT") {
-        return Some("ANGLE");
-    }
-    lookup(c, key).or_else(|| lookup(c, &crate::symbol::generic(key)?))
-}
-fn lookup(c: &Component, key: &str) -> Option<&'static str> {
-    let desc = ["ITEM-DESCRIPTION", "TEXT", "ITEM-CODE"]
-        .map(|k| attr(&c.attributes, k).unwrap_or(""))
-        .join(" ")
-        .to_ascii_uppercase();
-    let has = |v: &str| desc.contains(v);
-    Some(match (c.kind.as_str(), key) {
-        ("MISC-COMPONENT", "PL") => "PLUG",
-        ("MISC-COMPONENT", "OB" | "SB") => "FIG8",
-        ("MISC-COMPONENT", "SP") => "SPACER",
-        ("TRAP-OFFSET", "TO**") => "TRAP",
-        ("VALVE-ANGLE", "AV**") => "ANGLE",
-        ("VALVE-ANGLE", "AR**") => "RELIEF",
-        ("VALVE-3WAY" | "VALVE-4WAY", _) if c.centre.is_some() => "ANGLE",
-        // MarkupFlow writes no key when the two ends of a strainer differ: the kind alone tells what it is.
-        ("FILTER", "FI**" | "") => "FILTER",
-        ("INSTRUMENT-ANGLE", "CA**") => "ANGLE-I",
-        // Relief and pressure control valves: issued sheets show the body and tell them by their tag.
-        ("INSTRUMENT-ANGLE", "RA**") => "ANGLE",
-        ("INSTRUMENT-3WAY", "C3**") => "3WAY",
-        ("INSTRUMENT-RETURN", "IR**") => "RETURN",
-        ("INSTRUMENT-DIAL", "IDPL") => "DIAL",
-        ("TEE-STUB", "TERF") => "PAD",
-        ("TEE-STUB", "TESO") => "STUB",
-        ("LAPJOINT-STUBEND", "FLSE") => "LAP",
-        ("REDUCER-CONCENTRIC-TEED", "CB**") => "RED-TEE",
-        ("ELBOLET", "CE**") => "ELBOLET",
-        ("MISC-COMPONENT", "NC**" | "MC" | "ND**" | "NCFL" | "FX**" | "EX**" | "")
-        | ("MISC-COMPONENT-ANGLE", "ND**") => {
-            if has("STEAM TRAP") {
-                "TRAP"
-            } else if has("BELL MOUTH") {
-                "BELL"
-            } else if has("TO F-") {
-                "OUT"
-            } else if has("HOSE") {
-                "HOSE"
-            } else if has("SPRINKLER") {
-                "SPRINKLER"
-            } else if has("NOZZLE") {
-                "NOZZLE"
-            } else if has("ISOLATION KIT") {
-                "ISO"
-            } else if has("RUPTURE") || has("PSE-") {
-                "DISC"
-            } else if has("EXPANSION") {
-                "EXP"
-            } else if has("STRAINER") {
-                "FILTER"
-            } else if has("FLAME ARR") {
-                "FA"
-            } else if has("SILENCER") {
-                "SIL"
-            } else if has("LATROLET") {
-                "LAT"
-            } else if has("TO FUNNEL") || has("TO ATM") || has("TO. ATM") || has("TO GRADE") {
-                "OUT"
-            } else if has("SIGHT GLASS") {
-                "SG"
-            } else if has("SCREEN") {
-                "SCR"
-            } else if has("INJECTOR") {
-                "INJ"
-            } else if has("SAMPLING") {
-                "SMP"
-            } else if key.starts_with("EX") {
-                // Bellows, also when the description does not say so.
-                "EXP"
-            } else if key.is_empty() {
-                // Neither a key nor a telling description: leave it to be reported as unknown.
-                return None;
-            } else {
-                "OTHER"
-            }
-        }
-        _ => return None,
-    })
-}
 /// Function letters of an instrument tag, such as `TI` of `TI-0101`.
 pub(super) fn letters(c: &Component) -> Option<&str> {
     let tag = attr(&c.attributes, "TAG")
@@ -95,17 +10,16 @@ pub(super) fn letters(c: &Component) -> Option<&str> {
         .unwrap_or(tag.len());
     (1..=4).contains(&n).then(|| &tag[..n])
 }
-/// `out` is where a part with one end points to; `angle` tells a body whose legs do not lie in line.
+/// `ty` is the symbol to draw and `out` where a part with one end points to.
 pub(super) fn draw(
     s: &mut Sheet,
     c: &Component,
-    at: &impl Fn(Point) -> V,
+    at: &(impl Fn(Point) -> V + ?Sized),
     reverse: bool,
     out: V,
-    angle: bool,
+    ty: &str,
     warnings: &mut Vec<Warning>,
 ) -> Option<V> {
-    let ty = classify(c, angle)?;
     let key = c.skey.as_deref().unwrap_or("").trim();
     let pts = c.ports.iter().map(|p| at(p.point)).collect::<Vec<_>>();
     let mut x = *pts.first()?;
@@ -364,16 +278,7 @@ pub(super) fn draw(
         _ => {
             s.path(&[x, center, y], 0.9, INK, "none");
             anchor = center;
-            let color = if ty == "OTHER" {
-                warnings.push(Warning::of(
-                    "symbol",
-                    c,
-                    format!("{key} line {} generic symbol", c.line),
-                ));
-                WARN
-            } else {
-                col
-            };
+            let color = if ty == "OTHER" { WARN } else { col };
             let tag = match ty {
                 "OTHER" => key,
                 "DISC" => "RD",
@@ -387,26 +292,4 @@ pub(super) fn draw(
     s.keep(anchor, 4.6);
     s.svg.push_str("</g>");
     Some(anchor)
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn ambiguous() {
-        let mut c = Component {
-            kind: "MISC-COMPONENT".into(),
-            skey: Some("NC**".into()),
-            ..Default::default()
-        };
-        assert_eq!(classify(&c, false), Some("OTHER"));
-        c.attributes
-            .push(("ITEM-DESCRIPTION".into(), "Pilot Sprinkler".into()));
-        assert_eq!(classify(&c, false), Some("SPRINKLER"));
-        c.attributes[0].1 = "Steam trap SP02-6501".into();
-        assert_eq!(classify(&c, false), Some("TRAP"));
-        c.attributes[0].1 = "Bell mouth SP12".into();
-        assert_eq!(classify(&c, false), Some("BELL"));
-        c.kind = "VALVE".into();
-        assert_eq!(classify(&c, false), None);
-    }
 }

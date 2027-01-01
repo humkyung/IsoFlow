@@ -195,7 +195,7 @@ pub(super) fn split(p: &Pipeline, g: &Graph, cap: usize) -> Vec<Page> {
         if owner[i] != usize::MAX {
             continue;
         }
-        let near = if accessories::known(c) {
+        let near = if crate::symbol::accessory(c) {
             accessories::host(p, c)
         } else {
             None
@@ -254,7 +254,7 @@ pub(super) const BEND: f64 = 5.2;
 const PIECE: f64 = 9.;
 /// Paper length of a leg of a part, whatever its real size: symbols are read, not measured.
 /// Only pipes are stretched to fill the sheet.
-fn span(c: &Component, l: f64) -> f64 {
+pub(super) fn span(c: &Component, l: f64) -> f64 {
     if l < 0.2 {
         return l * 0.04;
     }

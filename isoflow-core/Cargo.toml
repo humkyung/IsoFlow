@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 
+[dependencies]
+# Reads symbol sets. Nothing else is taken from outside.
+serde_json = "1"
+
 [[bin]]
 name = "iso"
 path = "src/main.rs"
