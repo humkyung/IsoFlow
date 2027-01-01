@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "setId": "example",
+  "revision": 3,
+  "baseVersion": "isoflow-1",
+  "rules": [
+    { "id": "gate-flanged", "scope": "project", "kind": "VALVE", "match": "exact", "key": "VTFL", "symbolId": "gate-wheel", "symbolVersion": 1 },
+    { "id": "own-ball", "scope": "project", "kind": "VALVE", "match": "family", "key": "ZB**", "symbolId": "builtin:valve.ball", "symbolVersion": 1 },
+    { "id": "check", "scope": "standard", "kind": "VALVE", "match": "family", "key": "CK**", "symbolId": "check-flap", "symbolVersion": 2 },
+    { "id": "angle", "scope": "project", "kind": "VALVE-ANGLE", "match": "family", "key": "AV**", "symbolId": "angle-body", "symbolVersion": 1 },
+    { "id": "tee-welded", "scope": "project", "kind": "TEE", "match": "exact", "key": "TEBW", "symbolId": "tee-box", "symbolVersion": 1 },
+    { "id": "eccentric", "scope": "project", "kind": "REDUCER-ECCENTRIC", "match": "family", "key": "RE**", "symbolId": "reducer-flat", "symbolVersion": 1 },
+    { "id": "cap", "scope": "project", "kind": "CAP", "match": "family", "key": "KA**", "symbolId": "cap-dome", "symbolVersion": 1 }
+  ],
+  "definitions": [
+    {
+      "id": "gate-wheel", "version": 1, "kinds": ["VALVE", "INSTRUMENT"], "topology": "inline",
+      "anchors": { "arrive": [-3.2, 0], "leave": [3.2, 0], "spindle": [0, 4.6] },
+      "direction": { "axis": "ports", "side": "spindle" },
+      "shapes": [
+        { "type": "polyline", "points": [[-3.2, 2], [-3.2, -2], [3.2, 2], [3.2, -2]], "closed": true, "fill": "paper" },
+        { "type": "polyline", "points": [[0, 0], [0, 4.6]], "part": "operator" },
+        { "type": "circle", "centre": [0, 4.6], "radius": 1.5, "fill": "paper", "part": "operator" },
+        { "type": "text", "at": [0, 4.6], "height": 1.9, "text": "G", "part": "operator" }
+      ]
+    },
+    {
+      "id": "check-flap", "version": 2, "kinds": ["VALVE"], "topology": "inline",
+      "anchors": { "arrive": [-3, 0], "leave": [3, 0] },
+      "direction": { "axis": "flow", "side": "up" },
+      "shapes": [
+        { "type": "polyline", "points": [[-3, 2], [3, 2], [3, -2], [-3, -2]], "closed": true, "fill": "paper" },
+        { "type": "polyline", "points": [[-2, 2], [1.6, -1.4]], "width": 0.5 },
+        { "type": "circle", "centre": [-2, 2], "radius": 0.5, "fill": "ink" }
+      ]
+    },
+    {
+      "id": "angle-body", "version": 1, "kinds": ["VALVE-ANGLE", "VALVE"], "topology": "angle",
+      "anchors": { "arrive": [-4, 0], "leave": [0, 4] },
+      "shapes": [
+        { "type": "polyline", "points": [[0, 0], [-4, 1.5], [-4, -1.5]], "closed": true, "fill": "paper" },
+        { "type": "polyline", "points": [[0, 0], [1.5, 4], [-1.5, 4]], "closed": true, "fill": "ink" }
+      ]
+    },
+    {
+      "id": "tee-box", "version": 1, "kinds": ["TEE"], "topology": "tee",
+      "anchors": { "arrive": [-3, 0], "leave": [3, 0], "tee": [0, 3] },
+      "shapes": [
+        { "type": "polyline", "points": [[-3, 1], [-1, 1], [-1, 3], [1, 3], [1, 1], [3, 1], [3, -1], [-3, -1]], "closed": true, "fill": "paper" }
+      ]
+    },
+    {
+      "id": "reducer-flat", "version": 1, "kinds": ["REDUCER-ECCENTRIC"], "topology": "inline",
+      "anchors": { "arrive": [-2.5, 0], "leave": [2.5, 0] },
+      "direction": { "axis": "bore", "side": "flat" },
+      "shapes": [
+        { "type": "polyline", "points": [[-2.5, 1.6], [2.5, 1.6], [2.5, -0.4], [-2.5, -1.6]], "closed": true, "fill": "paper" }
+      ]
+    },
+    {
+      "id": "cap-dome", "version": 1, "kinds": ["CAP"], "topology": "end",
+      "anchors": { "arrive": [0, 0] },
+      "shapes": [
+        { "type": "arc", "centre": [0.8, 0], "radius": 1.8, "from": -90, "to": 90, "closed": true, "fill": "paper" },
+        { "type": "polyline", "points": [[0, 0], [0.8, 0]] }
+      ]
+    }
+  ]
+}

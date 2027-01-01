@@ -1,0 +1,122 @@
+{
+  "description": "Contract of the symbol set reader. Each case applies an RFC 6902 patch (add, replace, remove) to base. Whoever checks a set before the engine does has to find the same places and codes. Messages are not part of it.",
+  "base": {
+    "schemaVersion": 1,
+    "setId": "cases",
+    "revision": 1,
+    "baseVersion": "isoflow-1",
+    "rules": [
+      {
+        "id": "r1",
+        "scope": "project",
+        "kind": "VALVE",
+        "match": "exact",
+        "key": "VTFL",
+        "symbolId": "gate",
+        "symbolVersion": 1
+      }
+    ],
+    "definitions": [
+      {
+        "id": "gate",
+        "version": 1,
+        "kinds": [
+          "VALVE"
+        ],
+        "topology": "inline",
+        "anchors": {
+          "arrive": [
+            -3,
+            0
+          ],
+          "leave": [
+            3,
+            0
+          ]
+        },
+        "shapes": [
+          {
+            "type": "polyline",
+            "points": [
+              [
+                -3,
+                2
+              ],
+              [
+                -3,
+                -2
+              ],
+              [
+                3,
+                2
+              ],
+              [
+                3,
+                -2
+              ]
+            ],
+            "closed": true
+          }
+        ]
+      }
+    ]
+  },
+  "valid": [
+    {"name": "as it is", "patch": []},
+    {"name": "no rules and no definitions", "patch": [{"op": "replace", "path": "/rules", "value": []}, {"op": "replace", "path": "/definitions", "value": []}]},
+    {"name": "keys are compared without case", "patch": [{"op": "replace", "path": "/rules/0/key", "value": " vtfl "}]},
+    {"name": "the same key in both scopes", "patch": [{"op": "add", "path": "/rules/-", "value": {"id": "r2", "scope": "standard", "kind": "VALVE", "match": "exact", "key": "VTFL", "symbolId": "gate", "symbolVersion": 1}}]},
+    {"name": "the same key exact and as a family", "patch": [{"op": "add", "path": "/rules/-", "value": {"id": "r2", "scope": "project", "kind": "VALVE", "match": "family", "key": "VT**", "symbolId": "gate", "symbolVersion": 1}}]},
+    {"name": "the same key on another kind", "patch": [{"op": "add", "path": "/rules/-", "value": {"id": "r2", "scope": "project", "kind": "INSTRUMENT", "match": "exact", "key": "VTFL", "symbolId": "builtin:valve.control", "symbolVersion": 1}}]},
+    {"name": "a symbol of the engine", "patch": [{"op": "replace", "path": "/rules/0/symbolId", "value": "builtin:valve.ball"}]},
+    {"name": "two versions of one definition", "patch": [{"op": "add", "path": "/definitions/-", "value": {"id": "gate", "version": 2, "kinds": ["VALVE"], "topology": "inline", "anchors": {"arrive": [-3, 0], "leave": [3, 0]}, "shapes": [{"type": "polyline", "points": [[-3, 2], [-3, -2], [3, 2], [3, -2]], "closed": true}]}}]},
+    {"name": "a shared key on a kind that owns it", "patch": [{"op": "add", "path": "/rules/-", "value": {"id": "r2", "scope": "project", "kind": "EXPANSION-JOINT", "match": "exact", "key": "EXBW", "symbolId": "builtin:bellows", "symbolVersion": 1}}]},
+    {"name": "operator on a spindle", "patch": [{"op": "add", "path": "/definitions/0/anchors/spindle", "value": [0, 4]}, {"op": "add", "path": "/definitions/0/direction", "value": {"side": "spindle"}}, {"op": "add", "path": "/definitions/0/shapes/-", "value": {"type": "circle", "centre": [0, 4], "radius": 1, "part": "operator"}}]}
+  ],
+  "invalid": [
+    {"name": "another format", "patch": [{"op": "replace", "path": "/schemaVersion", "value": 2}], "faults": [{"path": "/schemaVersion", "code": "schema_version"}]},
+    {"name": "no revision", "patch": [{"op": "remove", "path": "/revision"}], "faults": [{"path": "/revision", "code": "missing"}]},
+    {"name": "revision is text", "patch": [{"op": "replace", "path": "/revision", "value": "1"}], "faults": [{"path": "/revision", "code": "number"}]},
+    {"name": "misspelt member", "patch": [{"op": "add", "path": "/rule", "value": []}], "faults": [{"path": "/rule", "code": "unknown"}]},
+    {"name": "rules are no list", "patch": [{"op": "replace", "path": "/rules", "value": {}}], "faults": [{"path": "/rules", "code": "type"}]},
+    {"name": "set id with a space", "patch": [{"op": "replace", "path": "/setId", "value": "a b"}], "faults": [{"path": "/setId", "code": "id"}]},
+    {"name": "two rules with one id", "patch": [{"op": "add", "path": "/rules/-", "value": {"id": "r1", "scope": "project", "kind": "VALVE", "match": "exact", "key": "VGFL", "symbolId": "gate", "symbolVersion": 1}}], "faults": [{"path": "/rules/1/id", "code": "duplicate_id"}]},
+    {"name": "two rules for one key", "patch": [{"op": "add", "path": "/rules/-", "value": {"id": "r2", "scope": "project", "kind": "VALVE", "match": "exact", "key": "vtfl", "symbolId": "gate", "symbolVersion": 1}}], "faults": [{"path": "/rules/1/key", "code": "duplicate_rule"}]},
+    {"name": "unknown scope", "patch": [{"op": "replace", "path": "/rules/0/scope", "value": "company"}], "faults": [{"path": "/rules/0/scope", "code": "value"}]},
+    {"name": "kind in small letters", "patch": [{"op": "replace", "path": "/rules/0/kind", "value": "valve"}], "faults": [{"path": "/rules/0/kind", "code": "kind"}]},
+    {"name": "pipe has no symbol", "patch": [{"op": "replace", "path": "/rules/0/kind", "value": "PIPE"}], "faults": [{"path": "/rules/0/kind", "code": "kind_fixed"}]},
+    {"name": "family as an exact key", "patch": [{"op": "replace", "path": "/rules/0/key", "value": "VT**"}], "faults": [{"path": "/rules/0/key", "code": "key"}]},
+    {"name": "whole key as a family", "patch": [{"op": "replace", "path": "/rules/0/match", "value": "family"}], "faults": [{"path": "/rules/0/key", "code": "key"}]},
+    {"name": "no key", "patch": [{"op": "remove", "path": "/rules/0/key"}], "faults": [{"path": "/rules/0/key", "code": "missing"}]},
+    {"name": "bellows key on a valve", "patch": [{"op": "replace", "path": "/rules/0/key", "value": "EXBW"}], "faults": [{"path": "/rules/0/key", "code": "key_conflict"}]},
+    {"name": "trap key on a valve", "patch": [{"op": "replace", "path": "/rules/0/key", "value": "TROF"}], "faults": [{"path": "/rules/0/key", "code": "key_conflict"}]},
+    {"name": "no such symbol", "patch": [{"op": "replace", "path": "/rules/0/symbolId", "value": "globe"}], "faults": [{"path": "/rules/0/symbolId", "code": "symbol"}]},
+    {"name": "no such symbol of the engine", "patch": [{"op": "replace", "path": "/rules/0/symbolId", "value": "builtin:valve"}], "faults": [{"path": "/rules/0/symbolId", "code": "symbol"}]},
+    {"name": "no such version", "patch": [{"op": "replace", "path": "/rules/0/symbolVersion", "value": 2}], "faults": [{"path": "/rules/0/symbolVersion", "code": "symbol_version"}]},
+    {"name": "no such version of a symbol of the engine", "patch": [{"op": "replace", "path": "/rules/0/symbolId", "value": "builtin:valve.ball"}, {"op": "replace", "path": "/rules/0/symbolVersion", "value": 2}], "faults": [{"path": "/rules/0/symbolVersion", "code": "symbol_version"}]},
+    {"name": "symbol that follows from geometry", "patch": [{"op": "replace", "path": "/rules/0/symbolId", "value": "builtin:tee"}], "faults": [{"path": "/rules/0/symbolId", "code": "symbol_fixed"}]},
+    {"name": "symbol made for another kind", "patch": [{"op": "replace", "path": "/definitions/0/kinds", "value": ["INSTRUMENT"]}], "faults": [{"path": "/rules/0/symbolId", "code": "symbol_kind"}]},
+    {"name": "one definition twice", "patch": [{"op": "add", "path": "/definitions/-", "value": {"id": "gate", "version": 1, "kinds": ["VALVE"], "topology": "inline", "anchors": {"arrive": [-3, 0], "leave": [3, 0]}, "shapes": [{"type": "polyline", "points": [[-3, 2], [-3, -2], [3, 2], [3, -2]], "closed": true}]}}], "faults": [{"path": "/definitions/1/id", "code": "duplicate_id"}]},
+    {"name": "a broken definition is not missed by its rule", "patch": [{"op": "replace", "path": "/definitions/0/shapes", "value": []}], "faults": [{"path": "/definitions/0/shapes", "code": "count"}]},
+    {"name": "unknown arrangement", "patch": [{"op": "replace", "path": "/definitions/0/topology", "value": "cross"}], "faults": [{"path": "/definitions/0/topology", "code": "value"}]},
+    {"name": "no end", "patch": [{"op": "remove", "path": "/definitions/0/anchors/leave"}], "faults": [{"path": "/definitions/0/anchors/leave", "code": "missing"}]},
+    {"name": "both ends on one point", "patch": [{"op": "replace", "path": "/definitions/0/anchors/leave", "value": [-3, 0]}], "faults": [{"path": "/definitions/0/anchors/leave", "code": "anchor"}]},
+    {"name": "end beside the axis", "patch": [{"op": "replace", "path": "/definitions/0/anchors/arrive", "value": [-3, 1]}], "faults": [{"path": "/definitions/0/anchors/arrive", "code": "anchor"}]},
+    {"name": "branch on a straight symbol", "patch": [{"op": "add", "path": "/definitions/0/anchors/tee", "value": [0, 3]}], "faults": [{"path": "/definitions/0/anchors/tee", "code": "anchor"}]},
+    {"name": "tee without a branch", "patch": [{"op": "replace", "path": "/definitions/0/topology", "value": "tee"}], "faults": [{"path": "/definitions/0/anchors/tee", "code": "missing"}]},
+    {"name": "angle that goes straight on", "patch": [{"op": "replace", "path": "/definitions/0/topology", "value": "angle"}], "faults": [{"path": "/definitions/0/anchors/leave", "code": "anchor"}]},
+    {"name": "spindle without its side", "patch": [{"op": "add", "path": "/definitions/0/anchors/spindle", "value": [0, 4]}], "faults": [{"path": "/definitions/0/direction/side", "code": "direction"}]},
+    {"name": "side without a spindle", "patch": [{"op": "add", "path": "/definitions/0/direction", "value": {"side": "spindle"}}], "faults": [{"path": "/definitions/0/direction/side", "code": "direction"}]},
+    {"name": "bore of a closing part", "patch": [{"op": "replace", "path": "/definitions/0/topology", "value": "end"}, {"op": "replace", "path": "/definitions/0/anchors", "value": {"arrive": [0, 0]}}, {"op": "add", "path": "/definitions/0/direction", "value": {"axis": "bore"}}], "faults": [{"path": "/definitions/0/direction/axis", "code": "direction"}]},
+    {"name": "operator without a spindle", "patch": [{"op": "add", "path": "/definitions/0/shapes/0/part", "value": "operator"}], "faults": [{"path": "/definitions/0/shapes/0/part", "code": "anchor"}]},
+    {"name": "free drawing commands", "patch": [{"op": "replace", "path": "/definitions/0/shapes/0", "value": {"type": "path", "d": "M0 0"}}], "faults": [{"path": "/definitions/0/shapes/0/type", "code": "value"}]},
+    {"name": "member of another shape", "patch": [{"op": "add", "path": "/definitions/0/shapes/0/radius", "value": 1}], "faults": [{"path": "/definitions/0/shapes/0/radius", "code": "unknown"}]},
+    {"name": "one point", "patch": [{"op": "replace", "path": "/definitions/0/shapes/0/points", "value": [[0, 0]]}], "faults": [{"path": "/definitions/0/shapes/0/points", "code": "count"}]},
+    {"name": "all points equal", "patch": [{"op": "replace", "path": "/definitions/0/shapes/0/points", "value": [[1, 1], [1, 1]]}], "faults": [{"path": "/definitions/0/shapes/0/points", "code": "points"}]},
+    {"name": "point off the paper", "patch": [{"op": "replace", "path": "/definitions/0/shapes/0/points/0", "value": [-300, 2]}], "faults": [{"path": "/definitions/0/shapes/0/points/0/0", "code": "number"}]},
+    {"name": "point with three numbers", "patch": [{"op": "replace", "path": "/definitions/0/shapes/0/points/0", "value": [0, 1, 2]}], "faults": [{"path": "/definitions/0/shapes/0/points/0", "code": "type"}]},
+    {"name": "arc that does not turn", "patch": [{"op": "replace", "path": "/definitions/0/shapes/0", "value": {"type": "arc", "centre": [0, 0], "radius": 1, "from": 90, "to": 90}}], "faults": [{"path": "/definitions/0/shapes/0/to", "code": "number"}]},
+    {"name": "text outside ASCII", "patch": [{"op": "replace", "path": "/definitions/0/shapes/0", "value": {"type": "text", "at": [0, 0], "height": 2, "text": "밸브"}}], "faults": [{"path": "/definitions/0/shapes/0/text", "code": "text"}]},
+    {"name": "several faults at once", "patch": [{"op": "replace", "path": "/rules/0/key", "value": 7}, {"op": "replace", "path": "/rules/0/scope", "value": "x"}, {"op": "add", "path": "/definitions/0/shapes/0/width", "value": 9}], "faults": [{"path": "/definitions/0/shapes/0/width", "code": "number"}, {"path": "/rules/0/scope", "code": "value"}, {"path": "/rules/0/key", "code": "type"}]}
+  ]
+}

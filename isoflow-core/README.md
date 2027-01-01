@@ -1,6 +1,6 @@
 # IsoFlow Core
 
-Rust PCF inspection and multi-sheet ISO review renderer. No JVM, network service or third-party crate is required.
+Rust PCF inspection and multi-sheet ISO review renderer. No JVM or network service is required. The only third-party crate is serde_json, which reads symbol sets; run `cargo fetch` once before building with `--offline`.
 
 ~~~sh
 cargo test --offline
@@ -10,13 +10,13 @@ cargo run --release --offline -- tests/poc654.pcf target/review.svg target/revie
 cargo run --release --offline --example audit -- ../examples > target/audit.tsv
 ~~~
 
-The iso executable takes one UTF-8 PCF path. Parse failures return a nonzero exit code. Topology warnings go to stderr and must be reviewed before layout. Supply a second argument ending in .svg to create an A3 isometric review sheet. Check diagnostics before using a drawing. A third argument names a JSON report: the engine version, the sheet files, and one entry per diagnostic with a stable `code` (connection, bore, reducer, flow, state, mismatch, symbol, loop, accessory, placement, note), the PCF line and the part. `note` entries repeat pipeline attributes named `REVIEW-NOTE…`: a caller uses them to print what it could not write to the PCF. Callers should word diagnostics from `code` and `item`; `message` is for logs.
+The iso executable takes one UTF-8 PCF path. Parse failures return a nonzero exit code. Topology warnings go to stderr and must be reviewed before layout. Supply a second argument ending in .svg to create an A3 isometric review sheet. Check diagnostics before using a drawing. A third argument names a JSON report: the engine version, the sheet files, and one entry per diagnostic with a stable `code` (connection, bore, reducer, flow, state, mismatch, symbol, rule, loop, accessory, placement, note), the PCF line and the part. `note` entries repeat pipeline attributes named `REVIEW-NOTE…`: a caller uses them to print what it could not write to the PCF. Callers should word diagnostics from `code` and `item`; `message` is for logs.
 
 The title strip repeats pipeline attributes: `PIPING-SPEC`, `PID-NO` (number of the P&ID the line is taken from), `PROJECT-IDENTIFIER` and `REVISION`. A missing one prints `-`. `NOMINAL BORE` is not read from an attribute: it lists the sizes of the pipe in the whole line, largest first, and `+2` stands for two more that did not fit.
 
 - parse retains independent pipelines, PCF attributes, ports, SKEY and centre points. Coordinates must be MM and nominal bore INCH.
 - graph::build groups coincident ports within 0.001 mm and matching bore per pipeline. External terminals and olet hosts are separate links. Crossings are not implicit connections.
-- symbol::resolve handles collision cases from MarkupFlow #1635. Catalogue means deferred lookup, not a validated symbol.
+- symbol_catalog::Catalog decides which symbol a part gets, for the printed check, previews and sheets alike. symbol::builtin holds the answer without a symbol set, including the collision cases of MarkupFlow #1635.
 - tests/markupflow.pcf is synthetic output from MarkupFlow PcfWriter (9f1ec647), with VTFL for the gate valve and two external terminations. It contains no project records.
 
 The parser targets MarkupFlow writer records, not arbitrary ISOGEN dialects. Open ends and ambiguous hosts require review. No Java runtime is used by the CLI.
@@ -24,6 +24,42 @@ The parser targets MarkupFlow writer records, not arbitrary ISOGEN dialects. Ope
 
 The renderer puts a line on as few A3 sheets as stay readable: at most 20 cuts and 15 material rows each, fewer when labels would cover each other. A branch of up to eight parts stays on one sheet. Runs are partitioned at graph joints. Sheet references Mxx point to the adjacent sheet. The CLI writes the first SVG at the requested path and additional sheets with -02, -03 suffixes. Use an empty output directory to avoid stale pages. The MATERIALS appendix is skipped. Costing, complete SKEY coverage and collision-free annotation placement are outside this review build. Keep real project files and rendered reports local.
 
+
+## Symbol sets
+A project can give its own symbols to SKEYs without touching the PCF (MarkupFlow #1693). The set is one JSON file:
+
+~~~sh
+iso line.pcf drawing.svg report.json --symbols set.json
+iso --check-symbols set.json
+iso --preview symbol.svg --kind VALVE --key VTFL --symbols set.json
+~~~
+
+`schema/iso-symbol-set-v1.json` describes the file and `schema/example.json` is a complete one. The reader checks more than a schema can say, such as rules that contradict each other. `schema/iso-symbol-set-cases.json` holds valid and invalid sets with the faults they give, for other programs that check a set before the engine does.
+
+**Rules.** A rule names a PCF component kind and a key, and the symbol for it: `builtin:<name>` for one of the engine, or the id of a definition in the set. Names and the parts they fit are listed in `src/symbol.rs`. Within one kind the first match decides:
+
+1. exact key of the project, 2. exact key of the standard, 3. key family of the project (`VT**`), 4. key family of the standard, 5. the built-in symbols.
+
+- Kind and key belong together: a rule for `VALVE` says nothing about an `INSTRUMENT` with the same key.
+- `EXBW`, `EXFL`, `TROF` and `TOSO` mean different parts on different kinds. A rule may use them only on a kind that owns them, and a family never covers them.
+- Pipe, bends, crosses, olets, flanges, gaskets, lap joints and everything that only carries notes keep their symbols, because their geometry decides cuts, welds and bolts.
+- A symbol made for another arrangement of ends is not used: a straight valve symbol does not stand for an angle valve. The part keeps its built-in symbol and the sheet reports `rule`.
+- A key nobody knows is reported with its record number and drawn as `?`, never as some valve.
+
+**Definitions.** A symbol is a list of polylines, circles, arcs and short texts in millimetres on paper, at the size it has on the sheet. x runs from `arrive` to `leave`, y to the side named by `direction.side`. Free SVG is not accepted.
+
+| `topology` | Ends | Anchors |
+|---|---|---|
+| `inline` | two in line | `arrive`, `leave` on the x axis; `spindle` for an operator |
+| `angle` | two with a corner | `arrive` on the x axis, `leave` on the y axis, corner at the origin |
+| `tee` | two in line and a branch | `arrive`, `leave`, `tee` on the y axis, centre at the origin |
+| `end` | one | `arrive` |
+
+`direction.axis` is `ports` (as the PCF lists them), `flow` (turned by `FLOW 2`; without `FLOW` the symbol is red and the sheet reports it) or `bore` (from the larger end). `direction.side` is `up`, `spindle`, `flat`, or `none` for a symbol that must never be mirrored. Shapes of `part` `operator` follow `SPINDLE-DIRECTION`. A symbol with more than one end keeps its size and is joined to the pipe by lines; it shrinks only when its ends are closer than it is long. Angles and tees are drawn along the projected legs.
+
+Only the symbol is replaced. Dimensions, cut lengths, welds and material rows stay as they are, and labels keep clear of the area the symbol covers.
+
+**Results.** `--check-symbols` prints `{"ok":…,"symbols":{…},"faults":[{"path":"/rules/3/key","code":"duplicate_rule","message":…}]}` and returns a nonzero exit code when there are faults. A set with faults draws nothing at all; the engine does not fall back to the built-in symbols. The report names the set in `symbols` (null without one) and gives one entry per part in `resolutions`: sheet, line, kind, key, `ruleId`, `symbolId`, `symbolVersion` and `reason` (`project-exact`, `standard-exact`, `project-family`, `standard-family`, `builtin-…` or `unresolved`). `line` is the record number of the PCF, as in the `record-<line>` groups of the SVG.
 
 ## Sheet layout and audit
 Drawings are not to scale. Fittings, flanges, valves, text and line widths have one fixed size on paper, whatever the bore or the length of the line: an elbow is two legs of 5.2 mm with a small rounded corner. Only pipes stretch, so that a short one stays visible beside a long one. Closed loops are closed by adjusting the pipes; `loop` is reported when one becomes too short to read. Coordinates, dimension values and cut lengths are always those of the PCF. The view is turned by quarters until pipes hide each other least; a pipe that passes behind another is broken.

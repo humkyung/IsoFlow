@@ -11,16 +11,26 @@ mod layout;
 mod notes;
 #[path = "place.rs"]
 mod place;
+#[path = "preview.rs"]
+mod preview;
 #[path = "runs.rs"]
 mod runs;
 #[path = "special.rs"]
 mod special;
+#[path = "symbol_geometry.rs"]
+mod symbol_geometry;
 #[path = "tables.rs"]
 mod tables;
 #[path = "valves.rs"]
 mod valves;
-use crate::{graph, Component, Pipeline, Point, Warning};
+use crate::{
+    graph,
+    symbol::{self, Form, Topology},
+    symbol_catalog::{Catalog, Draw, Resolution},
+    Component, Pipeline, Point, Warning,
+};
 use place::{Kind, Label, Line, Quad};
+pub use preview::preview;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt::Write,
@@ -309,6 +319,8 @@ pub struct Drawing {
     pub conflicts: usize,
     pub svg: String,
     pub warnings: Vec<Warning>,
+    /// The symbol of every part on this sheet.
+    pub symbols: Vec<Resolution>,
 }
 fn description(c: &Component) -> &str {
     c.label()
@@ -338,7 +350,13 @@ pub fn render(p: &Pipeline) -> Result<Drawing, String> {
 }
 /// As few sheets as stay readable: a full sheet first, more of them only if its labels cover each other.
 pub fn render_pages(p: &Pipeline) -> Result<Vec<Drawing>, String> {
+    render_pages_with_catalog(p, &Catalog::default())
+}
+/// The same with the symbols of a set. Only symbols change: dimensions, cuts and materials are those of the PCF.
+pub fn render_pages_with_catalog(p: &Pipeline, catalog: &Catalog) -> Result<Vec<Drawing>, String> {
     let graph = graph::build(p);
+    // Decided once: a part looks the same on every sheet and in every attempt to lay it out.
+    let chosen: Vec<_> = p.components.iter().map(|c| catalog.resolve(c)).collect();
     let mut best: Option<(f64, Vec<Drawing>)> = None;
     let mut last = 0;
     for cap in [40, 28, 19, 12] {
@@ -355,7 +373,7 @@ pub fn render_pages(p: &Pipeline) -> Result<Vec<Drawing>, String> {
         let mut cost = (last - 1) as f64 * 1.6;
         let mut drawings = vec![];
         for idx in 0..last {
-            let (d, tight) = sheet(p, &graph, &pages, idx, &mut cuts)?;
+            let (d, tight) = sheet(p, &graph, catalog, &chosen, &pages, idx, &mut cuts)?;
             cost += d.conflicts as f64 + if tight { 3. } else { 0. };
             drawings.push(d)
         }
@@ -445,10 +463,239 @@ fn heading(name: Option<&str>) -> Option<Point> {
         _ => return None,
     })
 }
+/// Kinds a flange is welded to.
+fn weldable(kind: &str) -> bool {
+    matches!(
+        kind,
+        "PIPE"
+            | "ELBOW"
+            | "BEND"
+            | "TEE"
+            | "REDUCER-CONCENTRIC"
+            | "REDUCER-ECCENTRIC"
+            | "OLET"
+            | "WELD"
+    )
+}
+/// Where a part stands on paper, and what the plant and its neighbours say about it.
+struct Stand<'a> {
+    at: &'a dyn Fn(Point) -> V,
+    x: V,
+    y: V,
+    /// Spindle and flat side on paper, if the PCF gives them.
+    stem: Option<V>,
+    flat: Option<V>,
+    /// The line goes on behind the second end.
+    turned: bool,
+    /// Which ends meet a part that is welded on.
+    welded: [bool; 2],
+}
+/// Where the item number points to, from which side, how far the symbol reaches there, and its half width.
+struct Mark {
+    label: V,
+    side: V,
+    clear: f64,
+    body: f64,
+}
+/// What is written beside a part whatever its symbol looks like.
+fn beside(c: &Component) -> Vec<String> {
+    match c.kind.as_str() {
+        "ELBOW" | "BEND" => notes::bend(c).into_iter().collect(),
+        "TEE" | "CROSS" | "OLET" => Some(size(c))
+            .filter(|t| t.contains('x'))
+            .into_iter()
+            .collect(),
+        "REDUCER-CONCENTRIC" | "REDUCER-ECCENTRIC" => {
+            let flat = attr(&c.attributes, "FLAT-DIRECTION")
+                .map(str::trim)
+                .filter(|d| !d.is_empty() && c.kind.ends_with("-ECCENTRIC"));
+            std::iter::once(size(c))
+                .chain(flat.map(|d| format!("FLAT {d}")))
+                .collect()
+        }
+        _ => vec![],
+    }
+}
+/// Draw the symbol that was chosen for a part. Sheets and previews both come here; pipes and bends are the line itself
+/// and are drawn by the sheet.
+fn sign(
+    s: &mut Sheet,
+    c: &Component,
+    choice: &mut Resolution,
+    catalog: &Catalog,
+    st: &Stand,
+    warnings: &mut Vec<Warning>,
+) -> Result<Mark, String> {
+    let (x, y) = (st.x, st.y);
+    let u = (y - x).unit();
+    let n = u.normal();
+    let m = (x + y) * 0.5;
+    let mut mark = Mark {
+        label: m,
+        side: if n.1 > 0. { n * (-1.) } else { n },
+        clear: 2.3,
+        body: 2.2,
+    };
+    // The number goes to the side the operator leaves free.
+    let aside = |mark: &mut Mark| {
+        if let Some(d) = st.stem {
+            if mark.side.0 * d.0 + mark.side.1 * d.1 > 0. {
+                mark.side = mark.side * (-1.)
+            }
+        }
+    };
+    if matches!(c.kind.as_str(), "REDUCER-CONCENTRIC" | "REDUCER-ECCENTRIC") && level(c) {
+        warnings.push(Warning::of(
+            "reducer",
+            c,
+            format!("REDUCER line {} same bore at both ends", c.line),
+        ))
+    }
+    let form = match choice.draw {
+        Draw::Own(i) => {
+            let rule = choice.rule.as_deref().unwrap_or("");
+            return Ok(symbol_geometry::draw(
+                s,
+                c,
+                catalog.own(i),
+                rule,
+                st,
+                warnings,
+            ));
+        }
+        Draw::Builtin(b) => b.form,
+    };
+    s.k = SYMBOL;
+    let drawn = match form {
+        Form::Pipe | Form::Bend => return Err(format!("{} has no symbol of its own", c.kind)),
+        Form::Branch => {
+            (mark.body, mark.clear) = (0., 0.);
+            let centre = (st.at)(c.centre.ok_or("missing branch centre")?);
+            for port in &c.ports {
+                s.line(centre, (st.at)(port.point), 1.06, INK);
+            }
+            if c.kind == "OLET" {
+                // A saddle on the header.
+                let d = (x - centre).unit();
+                let foot = centre + d * 1.1;
+                s.line(foot - d.normal() * 1.3, foot + d.normal() * 1.3, 1.06, INK)
+            }
+            mark.label = centre;
+            // Away from the branches, on the free side of the header.
+            mark.side = c
+                .ports
+                .iter()
+                .fold(V(0., 0.), |v, t| v - ((st.at)(t.point) - centre).unit());
+            true
+        }
+        Form::Flange { neck } => {
+            mark.clear = 2.4;
+            // The face is the end that meets a gasket, another flange or a valve; the hub is the welded one.
+            let (hub, face) = if st.welded[1] && !st.welded[0] {
+                (y, x)
+            } else {
+                (x, y)
+            };
+            let d = (face - hub).unit();
+            let w = d.normal();
+            let plate = face - d * 0.35;
+            if neck {
+                s.path(
+                    &[
+                        hub + w * 0.55,
+                        plate + w * 1.5,
+                        plate - w * 1.5,
+                        hub - w * 0.55,
+                        hub + w * 0.55,
+                    ],
+                    0.8,
+                    INK,
+                    "white",
+                )
+            } else {
+                s.line(hub, plate, 1.06, INK);
+                s.line(
+                    plate - d * 0.9 + w * 1.2,
+                    plate - d * 0.9 - w * 1.2,
+                    0.6,
+                    INK,
+                )
+            }
+            s.line(plate + w * 2.3, plate - w * 2.3, 1.35, INK);
+            mark.label = plate;
+            true
+        }
+        Form::Gasket => {
+            mark.clear = 2.6;
+            s.line(m + n * 2.1, m - n * 2.1, 0.3, INK);
+            true
+        }
+        Form::Reducer => {
+            let r = c.ports[0].bore / c.ports[1].bore;
+            // Without a second size it comes out as a box, and the bill lacks what it reduces to.
+            let ink = if level(c) { WARN } else { INK };
+            let l = 2. * r.min(1.);
+            let h = 2. * (1. / r).min(1.);
+            let z = if c.kind.ends_with("-ECCENTRIC") {
+                let up = st.flat.unwrap_or(V(0., -1.));
+                let sign = if up.0 * n.0 + up.1 * n.1 > 0. {
+                    1.
+                } else {
+                    -1.
+                };
+                y + n * ((l - h) * sign)
+            } else {
+                y
+            };
+            s.path(
+                &[x - n * l, x + n * l, z + n * h, z - n * h, x - n * l],
+                0.7,
+                ink,
+                "white",
+            );
+            true
+        }
+        Form::Valve(k) => {
+            mark.clear = 2.6;
+            valves::draw(s, c, x, y, st.stem, k, warnings);
+            aside(&mut mark);
+            true
+        }
+        Form::Inline(k) => {
+            let drawn = inline_parts::draw(s, c, x, y, st.turned, st.stem, k);
+            if drawn && !matches!(k, "KA**" | "FPPL" | "FPFL") {
+                aside(&mut mark)
+            }
+            drawn
+        }
+        Form::Coupling(k) => coupling::draw(s, c, x, y, st.turned, k),
+        Form::Special(ty) => {
+            let anchor = special::draw(s, c, st.at, st.turned, y, ty, warnings);
+            mark.label = anchor.unwrap_or(m);
+            anchor.is_some()
+        }
+        Form::Unknown => false,
+    };
+    if !drawn {
+        if form != Form::Unknown {
+            warnings.push(choice.give_up(c))
+        }
+        s.line(x, y, 0.8, WARN);
+        s.circle(m, 4.2, WARN, "white");
+        s.mid(m, 4., "?", WARN)
+    }
+    Ok(mark)
+}
+/// Both ends of a reducer have the same size.
+fn level(c: &Component) -> bool {
+    (c.ports[0].bore / c.ports[1].bore - 1.).abs() < 1e-6
+}
 /// One sheet, and whether it is too small for its parts.
 fn sheet(
     p: &Pipeline,
     graph: &graph::Graph,
+    catalog: &Catalog,
+    chosen: &[Option<Resolution>],
     pages: &[layout::Page],
     idx: usize,
     cut_no: &mut usize,
@@ -531,6 +778,7 @@ fn sheet(
     let mut levels = BTreeSet::new();
     // Notes at parts wait for the elevations written at the ends.
     let mut remarks: Vec<Remark> = vec![];
+    let mut symbols: Vec<Resolution> = vec![];
     for (i, c) in p.components.iter().enumerate() {
         if !page.ids.contains(&i) {
             continue;
@@ -563,20 +811,18 @@ fn sheet(
             s.circle(q, 0.68, INK, INK);
             continue;
         }
-        if accessories::known(c) {
+        let Some(mut choice) = chosen[i].clone() else {
             continue;
-        }
+        };
+        warnings.extend(choice.warnings.iter().cloned());
         if !is_line(c) {
-            warnings.push(Warning::of("symbol", c, format!("{} not drawn", c.kind)));
+            symbols.push(choice);
             continue;
         }
-        let key = c.skey.as_deref().unwrap_or("");
         let listed = c.in_materials();
         let a = c.ports[0].point;
         let b = c.ports.get(1).map_or(a, |x| x.point);
         let (x, mut y) = (at(a), at(b));
-        // An angle valve is one by its shape, whatever type it was exported as.
-        let angle = c.ports.len() == 2 && runs::alone(c);
         if c.ports.len() == 1 && c.centre.is_none() {
             // A cap, blind or gauge given by its joint only: draw it outwards from the part it closes.
             let inner = joints[&(i, 0)].iter().find_map(|&(o, k)| {
@@ -597,12 +843,7 @@ fn sheet(
             y = x + if d.len() < 1e-6 { V(1., 0.) } else { d.unit() } * 3.2
         }
         let u = (y - x).unit();
-        let n = u.normal();
         let m = (x + y) * 0.5;
-        // Where the item number points to, from which side, and how far the symbol reaches there.
-        let mut label = m;
-        let mut side = if n.1 > 0. { n * (-1.) } else { n };
-        let mut clear = 2.3;
         writeln!(
             s.svg,
             "<g id='record-{}'{}><title>{}</title>",
@@ -615,30 +856,9 @@ fn sheet(
             escape(description(c))
         )
         .unwrap();
-        s.k = SYMBOL;
-        let mut extra: Vec<String> = vec![];
-        let mut body = 2.2;
-        // The second end is the one that carries on, so the part is drawn from there.
-        let turned = c.ports.len() == 2
-            && c.centre.is_none()
-            && joints[&(i, 1)].len() > joints[&(i, 0)].len();
-        let stem =
-            heading(attr(&c.attributes, "SPINDLE-DIRECTION")).map(|d| project(d, turn).unit());
-        match c.kind.as_str() {
-            "COUPLING" | "FLANGE-BLIND" if coupling::draw(s, c, x, y, turned) => {}
-            "CAP" | "PIPE-FIXED" | "INSTRUMENT"
-                if !angle && inline_parts::draw(s, c, x, y, c.kind == "CAP" && turned, stem) =>
-            {
-                // The number goes to the side the operator leaves free.
-                if let Some(d) = stem.filter(|_| c.kind == "INSTRUMENT") {
-                    if side.0 * d.0 + side.1 * d.1 > 0. {
-                        side = side * (-1.)
-                    }
-                }
-            }
-            "PIPE" => {
-                body = 0.;
-                clear = 0.;
+        let mark = match choice.draw {
+            Draw::Builtin(own) if own.form == Form::Pipe => {
+                s.k = SYMBOL;
                 let l = dist(a, b);
                 let bore = size(c);
                 let mut text = String::new();
@@ -667,10 +887,15 @@ fn sheet(
                         texts.push(place::run(a, b, format!("{bore}\""), None))
                     }
                 }
+                Mark {
+                    label: m,
+                    side: u.normal(),
+                    clear: 0.,
+                    body: 0.,
+                }
             }
-            "ELBOW" | "BEND" => {
-                body = 0.;
-                clear = 0.;
+            Draw::Builtin(own) if own.form == Form::Bend => {
+                s.k = SYMBOL;
                 let ctr = c.centre.ok_or("missing bend centre")?;
                 let t = at(ctr);
                 if dist(a, ctr).min(dist(b, ctr)) < 1e-6 {
@@ -686,158 +911,45 @@ fn sheet(
                     pts.push(f * (w * w) + t * (2. * w * v) + g * (v * v))
                 }
                 pts.push(y);
-                label = pts[7];
-                side = t - (x + y) * 0.5;
                 s.path(&pts, 1.06, INK, "none");
-                extra.extend(notes::bend(c));
-            }
-            "TEE" | "CROSS" | "OLET" => {
-                body = 0.;
-                clear = 0.;
-                let centre = at(c.centre.ok_or("missing branch centre")?);
-                for port in &c.ports {
-                    s.line(centre, at(port.point), 1.06, INK);
-                }
-                if c.kind == "OLET" {
-                    // A saddle on the header.
-                    let d = (x - centre).unit();
-                    let foot = centre + d * 1.1;
-                    s.line(foot - d.normal() * 1.3, foot + d.normal() * 1.3, 1.06, INK)
-                }
-                label = centre;
-                // Away from the branches, on the free side of the header.
-                side = c
-                    .ports
-                    .iter()
-                    .fold(V(0., 0.), |v, t| v - (at(t.point) - centre).unit());
-                if size(c).contains('x') {
-                    extra.push(size(c))
-                }
-            }
-            "FLANGE" => {
-                clear = 2.4;
-                // The face is the end that meets a gasket, another flange or a valve; the hub is the welded one.
-                let welded = |k: usize| {
-                    joints[&(i, k)].iter().any(|&(o, _)| {
-                        o != i
-                            && matches!(
-                                p.components[o].kind.as_str(),
-                                "PIPE"
-                                    | "ELBOW"
-                                    | "BEND"
-                                    | "TEE"
-                                    | "REDUCER-CONCENTRIC"
-                                    | "REDUCER-ECCENTRIC"
-                                    | "OLET"
-                                    | "WELD"
-                            )
-                    })
-                };
-                let (hub, face) = if welded(1) && !welded(0) {
-                    (y, x)
-                } else {
-                    (x, y)
-                };
-                let d = (face - hub).unit();
-                let w = d.normal();
-                let plate = face - d * 0.35;
-                if key.starts_with("FLWN") || key.is_empty() {
-                    s.path(
-                        &[
-                            hub + w * 0.55,
-                            plate + w * 1.5,
-                            plate - w * 1.5,
-                            hub - w * 0.55,
-                            hub + w * 0.55,
-                        ],
-                        0.8,
-                        INK,
-                        "white",
-                    )
-                } else {
-                    s.line(hub, plate, 1.06, INK);
-                    s.line(
-                        plate - d * 0.9 + w * 1.2,
-                        plate - d * 0.9 - w * 1.2,
-                        0.6,
-                        INK,
-                    )
-                }
-                s.line(plate + w * 2.3, plate - w * 2.3, 1.35, INK);
-                label = plate;
-            }
-            "GASKET" => {
-                clear = 2.6;
-                s.line(m + n * 2.1, m - n * 2.1, 0.3, INK);
-            }
-            "VALVE" if !angle => {
-                clear = 2.6;
-                valves::draw(s, c, x, y, stem, &mut warnings);
-                if let Some(d) = stem {
-                    // The number goes to the side the handwheel leaves free.
-                    if side.0 * d.0 + side.1 * d.1 > 0. {
-                        side = side * (-1.)
-                    }
-                }
-            }
-            "REDUCER-CONCENTRIC" | "REDUCER-ECCENTRIC" => {
-                let r = c.ports[0].bore / c.ports[1].bore;
-                // Without a second size it comes out as a box, and the bill lacks what it reduces to.
-                let ink = if (r - 1.).abs() < 1e-6 {
-                    warnings.push(Warning::of(
-                        "reducer",
-                        c,
-                        format!("REDUCER line {} same bore at both ends", c.line),
-                    ));
-                    WARN
-                } else {
-                    INK
-                };
-                let l = 2. * r.min(1.);
-                let h = 2. * (1. / r).min(1.);
-                let flat =
-                    heading(attr(&c.attributes, "FLAT-DIRECTION")).map(|d| project(d, turn).unit());
-                let z = if c.kind.ends_with("-ECCENTRIC") {
-                    let up = flat.unwrap_or(V(0., -1.));
-                    let sign = if up.0 * n.0 + up.1 * n.1 > 0. {
-                        1.
-                    } else {
-                        -1.
-                    };
-                    y + n * ((l - h) * sign)
-                } else {
-                    y
-                };
-                s.path(
-                    &[x - n * l, x + n * l, z + n * h, z - n * h, x - n * l],
-                    0.7,
-                    ink,
-                    "white",
-                );
-                extra.push(size(c));
-                if c.kind.ends_with("-ECCENTRIC") {
-                    if let Some(d) =
-                        attr(&c.attributes, "FLAT-DIRECTION").filter(|d| !d.trim().is_empty())
-                    {
-                        extra.push(format!("FLAT {}", d.trim()))
-                    }
+                Mark {
+                    label: pts[7],
+                    side: t - m,
+                    clear: 0.,
+                    body: 0.,
                 }
             }
             _ => {
-                if let Some(a) = special::draw(s, c, &at, turned, y, angle, &mut warnings) {
-                    label = a;
-                } else {
-                    warnings.push(Warning::of(
-                        "symbol",
-                        c,
-                        format!("{} {key} unsupported", c.kind),
-                    ));
-                    s.line(x, y, 0.8, WARN);
-                    s.circle(m, 4.2, WARN, "white");
-                    s.mid(m, 4., "?", WARN)
-                }
+                let toward = |name: &str| {
+                    heading(attr(&c.attributes, name)).map(|d| project(d, turn).unit())
+                };
+                sign(
+                    s,
+                    c,
+                    &mut choice,
+                    catalog,
+                    &Stand {
+                        at: &at,
+                        x,
+                        y,
+                        stem: toward("SPINDLE-DIRECTION"),
+                        flat: toward("FLAT-DIRECTION"),
+                        // The second end is the one that carries on, so the part is drawn from there.
+                        turned: c.ports.len() == 2
+                            && c.centre.is_none()
+                            && joints[&(i, 1)].len() > joints[&(i, 0)].len(),
+                        welded: [0, 1].map(|k| {
+                            joints.get(&(i, k)).is_some_and(|j| {
+                                j.iter()
+                                    .any(|&(o, _)| o != i && weldable(&p.components[o].kind))
+                            })
+                        }),
+                    },
+                    &mut warnings,
+                )?
             }
-        }
+        };
+        symbols.push(choice);
         s.k = 1.;
         s.svg.push_str("</g>\n");
         if let Some(q) = c.centre {
@@ -847,8 +959,8 @@ fn sheet(
         } else {
             s.wall(x, y)
         }
-        if body > 0. {
-            s.block(Quad::at(m, u, (y - x).len() / 2., body))
+        if mark.body > 0. {
+            s.block(Quad::at(m, u, (y - x).len() / 2., mark.body))
         }
         if c.kind == "PIPE" {
             continue;
@@ -872,11 +984,11 @@ fn sheet(
         boxes.dedup();
         remarks.push(Remark {
             part: i,
-            at: label,
-            side,
-            clear,
+            at: mark.label,
+            side: mark.side,
+            clear: mark.clear,
             boxes,
-            lines: extra,
+            lines: beside(c),
         })
     }
     // A dot is a butt weld, a short bar a socket or thread. Flange faces and gaskets carry no mark.
@@ -1060,6 +1172,7 @@ fn sheet(
             conflicts,
             svg: sheet.svg,
             warnings,
+            symbols,
         },
         lay.scale < 0.93,
     ))

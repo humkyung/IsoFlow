@@ -1,14 +1,8 @@
 use super::*;
-pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, reverse: bool) -> bool {
-    let k = c.skey.as_deref().unwrap_or("").trim();
+/// `k` is the key whose symbol is drawn. False if the ends fall together on paper.
+pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, reverse: bool, k: &str) -> bool {
     let kind = c.kind.as_str();
-    if !matches!(
-        (kind, k),
-        ("COUPLING", "COSW" | "COSC" | "COCP" | "NRSC") | ("FLANGE-BLIND", "FLBL")
-    ) || !(1..=2).contains(&c.ports.len())
-        || (c.ports.len() == 1 && k != "FLBL")
-        || (y - x).len() < 0.01
-    {
+    if (y - x).len() < 0.01 {
         return false;
     }
     let (x, y) = if reverse && k == "FLBL" {
@@ -24,8 +18,9 @@ pub(super) fn draw(s: &mut Sheet, c: &Component, x: V, y: V, reverse: bool) -> b
     let color = INK;
     writeln!(
         s.svg,
-        "<g data-p1='{kind}' data-key='{k}' data-mid='{}'><title>{kind} {k}</title>",
-        m.xy()
+        "<g data-p1='{kind}' data-key='{1}' data-mid='{0}'><title>{kind} {1}</title>",
+        m.xy(),
+        escape(c.skey.as_deref().unwrap_or("").trim())
     )
     .unwrap();
     let v = |a: f64, b: f64| x + u * (l * a) + n * b;
