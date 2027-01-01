@@ -44,3 +44,14 @@ fn location_without_bore_weld_and_materials() {
     assert_eq!(isoflow_core::graph::build(p).terminals.len(), 1);
     assert!(render(p).unwrap().warnings.is_empty());
 }
+#[test]
+fn a_socket_cap_may_be_written_before_its_pipe() {
+    let mut line = parse("UNITS-BORE INCH\nUNITS-CO-ORDS MM\nPIPELINE-REFERENCE C1\nPIPE\n END-POINT 0 0 0 1\n END-POINT 500 0 0 1\nCAP\n END-POINT 500 0 0 1\n SKEY KASW").unwrap().remove(0);
+    let bar = |d: &isoflow_core::render::Drawing| d.svg.matches("stroke-width='0.4'").count();
+    let after = render(&line).unwrap();
+    line.components.reverse();
+    let before = render(&line).unwrap();
+    assert!(bar(&after) > 0);
+    assert_eq!(bar(&before), bar(&after));
+    assert!(!before.svg.contains("NaN"));
+}
