@@ -304,6 +304,41 @@ fn title_block_shows_revision() {
     assert_eq!(count(&d, "C2"), 1);
 }
 #[test]
+fn title_block_shows_pid_number() {
+    let pipe = part("PIPE", "0 0 0", "1000 0 0", "");
+    let d = render(&parse(&format!("{HEAD}  PID-NO D-100-01\n{pipe}")).unwrap()[0]).unwrap();
+    assert_eq!(count(&d, "D-100-01"), 1);
+}
+#[test]
+fn title_block_lists_pipe_sizes_largest_first() {
+    let sized = |bores: &[&str]| {
+        let parts: String = bores
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let (from, to) = (i * 2000, i * 2000 + 1000);
+                format!("PIPE\n  END-POINT {from} 0 0 {b}\n  END-POINT {to} 0 0 {b}\n")
+            })
+            .collect();
+        // The flange is a part of another size: only the pipe is listed.
+        let flange = "FLANGE\n  END-POINT 90000 0 0 12\n  END-POINT 90100 0 0 12\n";
+        render(&parse(&format!("{HEAD}{parts}{flange}")).unwrap()[0]).unwrap()
+    };
+    assert_eq!(
+        count(&sized(&["0.75", "6", "1.5", "6"]), "6, 1-1/2, 3/4"),
+        1
+    );
+    // Sizes that do not fit are counted, never cut in the middle of a number.
+    let many = sized(&["0.5", "0.75", "1.5", "2", "3", "4", "6", "10"]);
+    assert_eq!(count(&many, "10, 6, 4, 3, 2, 1-1/2 +2"), 1);
+}
+#[test]
+fn title_block_takes_sizes_of_parts_without_pipe() {
+    let text = format!("{HEAD}FLANGE\n  END-POINT 0 0 0 4\n  END-POINT 100 0 0 4\nREDUCER-CONCENTRIC\n  END-POINT 100 0 0 4\n  END-POINT 250 0 0 3\n");
+    let d = render(&parse(&text).unwrap()[0]).unwrap();
+    assert_eq!(count(&d, "4, 3"), 1);
+}
+#[test]
 fn caller_notes_are_printed_first() {
     let text = format!(
         "{HEAD}  REVIEW-NOTE1 NOT DRAWN: 밸브 V-1\n  REVIEW-NOTE2 MIXED PIPING SPEC\n{}",
