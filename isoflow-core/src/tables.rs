@@ -251,6 +251,45 @@ pub(super) fn checks(s: &mut Sheet, warnings: &[Warning]) {
         s.text(V(LEFT + 2., y), T, "NO OPEN ITEMS", INK)
     }
 }
+/// Width of the bore cell in the title strip.
+const BORE: f64 = 34.;
+/// Sizes of the pipe in the line, largest first: a line is taken apart by size when it is checked and bought. Every sheet gives
+/// the whole line, like the line number beside it. A line with no pipe of its own takes the sizes of its parts.
+/// Sizes that do not fit are counted instead of cut: half a number reads as another size.
+fn bores(p: &Pipeline, max: f64) -> String {
+    let of = |pipe: bool| {
+        let mut out: Vec<f64> = vec![];
+        for b in p
+            .components
+            .iter()
+            .filter(|c| !pipe || matches!(c.kind.as_str(), "PIPE" | "PIPE-FIXED"))
+            .flat_map(|c| &c.ports)
+            .map(|q| q.bore)
+        {
+            if b > 0. && !out.iter().any(|o| (o - b).abs() < 1e-6) {
+                out.push(b)
+            }
+        }
+        out.sort_by(|a, b| b.total_cmp(a));
+        out
+    };
+    let mut sizes = of(true);
+    if sizes.is_empty() {
+        sizes = of(false)
+    }
+    if sizes.is_empty() {
+        return "-".into();
+    }
+    let text: Vec<_> = sizes.into_iter().map(nps).collect();
+    (1..=text.len())
+        .rev()
+        .map(|n| match text.len() - n {
+            0 => text.join(", "),
+            rest => format!("{} +{rest}", text[..n].join(", ")),
+        })
+        .find(|t| fit(t, 4.6, max).0 == *t)
+        .unwrap_or_else(|| text[0].clone())
+}
 /// Border and title strip.
 pub(super) fn frame(s: &mut Sheet, p: &Pipeline, idx: usize, pages: usize) {
     s.path(
@@ -279,15 +318,18 @@ pub(super) fn frame(s: &mut Sheet, p: &Pipeline, idx: usize, pages: usize) {
             .filter(|t| !t.is_empty())
             .unwrap_or("-")
     };
+    let bores = bores(p, BORE - 5.);
     let mut x = 8.;
     for (w, k, v) in [
-        (62., "TITLE", "PIPING ISOMETRIC"),
-        (112., "LINE NUMBER", p.reference.as_str()),
-        (82., "PROJECT", head("PROJECT-IDENTIFIER")),
-        (45., "PIPING SPEC", head("PIPING-SPEC")),
-        (25., "REV", head("REVISION")),
-        (35., "SHEET", page_no.as_str()),
-        (43., "STATUS", "REVIEW"),
+        (50., "TITLE", "PIPING ISOMETRIC"),
+        (90., "LINE NUMBER", p.reference.as_str()),
+        (BORE, "NOMINAL BORE", bores.as_str()),
+        (32., "PIPING SPEC", head("PIPING-SPEC")),
+        (58., "P&ID NO", head("PID-NO")),
+        (64., "PROJECT", head("PROJECT-IDENTIFIER")),
+        (18., "REV", head("REVISION")),
+        (28., "SHEET", page_no.as_str()),
+        (30., "STATUS", "REVIEW"),
     ] {
         if x > 8. {
             s.line(V(x, STRIP), V(x, 289.), THIN, INK)

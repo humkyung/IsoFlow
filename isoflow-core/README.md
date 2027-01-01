@@ -12,6 +12,8 @@ cargo run --release --offline --example audit -- ../examples > target/audit.tsv
 
 The iso executable takes one UTF-8 PCF path. Parse failures return a nonzero exit code. Topology warnings go to stderr and must be reviewed before layout. Supply a second argument ending in .svg to create an A3 isometric review sheet. Check diagnostics before using a drawing. A third argument names a JSON report: the engine version, the sheet files, and one entry per diagnostic with a stable `code` (connection, bore, reducer, flow, state, mismatch, symbol, loop, accessory, placement, note), the PCF line and the part. `note` entries repeat pipeline attributes named `REVIEW-NOTE…`: a caller uses them to print what it could not write to the PCF. Callers should word diagnostics from `code` and `item`; `message` is for logs.
 
+The title strip repeats pipeline attributes: `PIPING-SPEC`, `PID-NO` (number of the P&ID the line is taken from), `PROJECT-IDENTIFIER` and `REVISION`. A missing one prints `-`. `NOMINAL BORE` is not read from an attribute: it lists the sizes of the pipe in the whole line, largest first, and `+2` stands for two more that did not fit.
+
 - parse retains independent pipelines, PCF attributes, ports, SKEY and centre points. Coordinates must be MM and nominal bore INCH.
 - graph::build groups coincident ports within 0.001 mm and matching bore per pipeline. External terminals and olet hosts are separate links. Crossings are not implicit connections.
 - symbol::resolve handles collision cases from MarkupFlow #1635. Catalogue means deferred lookup, not a validated symbol.
