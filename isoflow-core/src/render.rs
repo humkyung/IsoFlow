@@ -904,10 +904,16 @@ fn sheet(
                     .is_some_and(|k| k.ends_with("SW") || k.ends_with("SC"))
         });
         if small {
-            let c = parts[0];
-            let inner = c.centre.unwrap_or_else(|| c.ports[1 - k.min(1)].point);
-            let n = (q - at(inner)).unit().normal();
-            s.line(q + n * 1.15, q - n * 1.15, 0.4, INK)
+            // A cap has one end and no centre: the bar then follows the part it closes.
+            let inner = j.iter().find_map(|&(i, k)| {
+                let c = &p.components[i];
+                c.centre
+                    .or_else(|| c.ports.get(1 - k.min(1)).map(|t| t.point))
+            });
+            if let Some(inner) = inner {
+                let n = (q - at(inner)).unit().normal();
+                s.line(q + n * 1.15, q - n * 1.15, 0.4, INK)
+            }
         } else {
             s.circle(q, 0.68, INK, INK)
         }
