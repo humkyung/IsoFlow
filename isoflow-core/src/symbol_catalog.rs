@@ -2,6 +2,7 @@
 //! One `Catalog` answers for diagnostics, previews and sheets, so that they cannot disagree. Without a set it answers
 //! with the built-in symbols alone. The file format is described by `schema/iso-symbol-set-v1.json`.
 use crate::{
+    digest,
     symbol::{self, Builtin, By, Topology, BUILTIN_VERSION},
     Component, Warning,
 };
@@ -118,7 +119,7 @@ pub struct Definition {
     pub(crate) axis: Axis,
     pub(crate) side: Side,
     pub(crate) shapes: Vec<Shape>,
-    kinds: Vec<String>,
+    pub(crate) kinds: Vec<String>,
 }
 type Keyed = HashMap<(Scope, String, String), usize>;
 /// Rules and drawings of one set. `Catalog::default()` has none and leaves everything to the built-in symbols.
@@ -128,6 +129,8 @@ pub struct Catalog {
     pub set_id: String,
     pub revision: u64,
     pub base: String,
+    /// Digest of the file as it was read.
+    pub sha256: String,
     rules: Vec<Rule>,
     definitions: Vec<Definition>,
     exact: Keyed,
@@ -177,6 +180,9 @@ impl Catalog {
         self.definitions
             .iter()
             .find(|d| d.id == id && d.version == version)
+    }
+    pub(crate) fn definitions(&self) -> &[Definition] {
+        &self.definitions
     }
     pub(crate) fn own(&self, i: usize) -> &Definition {
         &self.definitions[i]
@@ -328,7 +334,10 @@ impl Catalog {
         };
         let set = r.set(&root);
         match set {
-            Some(c) if r.faults.is_empty() => Ok(c),
+            Some(c) if r.faults.is_empty() => Ok(Catalog {
+                sha256: digest::sha256(text.as_bytes()),
+                ..c
+            }),
             _ => Err(r.faults),
         }
     }

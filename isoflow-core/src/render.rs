@@ -30,7 +30,7 @@ use crate::{
     Component, Pipeline, Point, Warning,
 };
 use place::{Kind, Label, Line, Quad};
-pub use preview::preview;
+pub use preview::{palette, preview, Choice, Known, Palette};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt::Write,

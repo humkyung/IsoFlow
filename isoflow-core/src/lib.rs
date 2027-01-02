@@ -1,4 +1,5 @@
 //! MarkupFlow PCF subset. Positions in mm, nominal bore in inches.
+pub mod digest;
 pub mod graph;
 pub mod symbol;
 pub mod symbol_catalog;

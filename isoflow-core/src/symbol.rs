@@ -131,6 +131,38 @@ pub const BUILTINS: &[Builtin] = &[
     // A circle with the key in it, for a part that says no more.
     b("special", Form::Special("OTHER"), &[]),
 ];
+/// Kinds whose symbol can be chosen, how their ends usually lie, and the keys the engine knows on them. For lists that
+/// people choose from: a rule may name other kinds and keys as well. Tees and reducers are not here, because no built-in
+/// symbol can stand for them.
+pub const KNOWN: &[(&str, Topology, &[&str])] = &[
+    (
+        "VALVE",
+        Inline,
+        &[
+            "VV**", "VT**", "VG**", "VB**", "VY**", "VP**", "VN**", "VD**", "VR**", "CK**", "VC**",
+        ],
+    ),
+    ("VALVE-ANGLE", Angle, &["AV**", "AR**"]),
+    ("VALVE-3WAY", Tee, &[]),
+    (
+        "INSTRUMENT",
+        Inline,
+        &["CV**", "MV**", "SV**", "II**", "OP"],
+    ),
+    ("INSTRUMENT-ANGLE", Angle, &["CA**", "RA**"]),
+    ("INSTRUMENT-3WAY", Tee, &["C3**"]),
+    ("INSTRUMENT-DIAL", End, &["IDPL"]),
+    ("FILTER", Inline, &["FI**"]),
+    ("TRAP", Inline, &["TROF", "TOSO"]),
+    ("EXPANSION-JOINT", Inline, &["EXBW", "EXFL", "EX**"]),
+    ("COUPLING", Inline, &["COSW", "COSC", "COCP", "NRSC"]),
+    ("CAP", End, &["KA**"]),
+    ("FLANGE-BLIND", End, &["FLBL"]),
+    ("PIPE-FIXED", Inline, &["FPPL", "FPFL"]),
+    ("MISC-COMPONENT", Inline, &["PL", "OB", "SB", "SP"]),
+];
+/// Two letters that spell an end connection. A family answers for a key that ends with one of them.
+pub const ENDS: [&str; 8] = ["BW", "SW", "SC", "FL", "CP", "PL", "CL", "GL"];
 pub fn named(id: &str) -> Option<&'static Builtin> {
     BUILTINS.iter().find(|b| b.id == id)
 }
@@ -162,11 +194,11 @@ pub fn normal(key: Option<&str>) -> String {
 /// Only for lookups that found no exact entry, because some full keys carry their own meaning.
 pub fn generic(key: &str) -> Option<String> {
     let head = key.get(..2)?;
-    matches!(
-        key.get(2..),
-        Some("BW" | "SW" | "SC" | "FL" | "CP" | "PL" | "CL" | "GL")
-    )
-    .then(|| format!("{head}**"))
+    ENDS.contains(&key.get(2..)?).then(|| format!("{head}**"))
+}
+/// The family whose rule answers for a key that has none of its own. A shared key always has to be named itself.
+pub fn family(key: &str) -> Option<String> {
+    generic(key).filter(|_| shared(key).is_none())
 }
 /// Keys that mean something else on another kind, and the kinds on which they have a meaning.
 fn shared(key: &str) -> Option<&'static [&'static str]> {
