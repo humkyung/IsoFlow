@@ -249,7 +249,8 @@ pub(super) fn draw(
     let clear = all.map(|p| dot(*p - label, side)).fold(0., f64::max) + 0.3;
     for pts in [body, operator] {
         if let Some(q) = cover(&pts, u) {
-            s.block(q)
+            s.block(q);
+            s.large.push(q)
         }
     }
     Mark {
