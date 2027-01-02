@@ -1,9 +1,9 @@
 //! Symbol sets: reading them, choosing by them, and drawing what was chosen. The cases in `schema/` are shared with
 //! callers that check a set before the engine does. Values are made up.
 use isoflow_core::{
-    parse,
-    render::{preview, render, render_pages_with_catalog, Drawing},
-    symbol::{clashes, topology, Topology, BUILTINS},
+    digest, parse,
+    render::{palette, preview, render, render_pages_with_catalog, Drawing},
+    symbol::{clashes, topology, Topology, BUILTINS, ENDS, KNOWN},
     symbol_catalog::{Catalog, BUILTIN_PREFIX},
     Component,
 };
@@ -434,10 +434,129 @@ fn previews_show_every_direction() {
         assert_eq!(d.symbols.len(), cells, "{kind}");
         assert!(d.warnings.is_empty(), "{kind}: {:?}", d.warnings);
         assert!(!d.svg.contains("NaN") && !d.svg.contains("inf"));
+        // What a person reads on the picture is the part, not the name of a rule or a symbol.
+        let texts: Vec<&str> = d
+            .svg
+            .split("</text>")
+            .filter_map(|s| s.rsplit_once('>'))
+            .map(|s| s.1)
+            .collect();
+        assert!(
+            texts.contains(&format!("{kind} {key}").as_str()),
+            "{texts:?}"
+        );
+        let (symbol, reason) = (d.symbols[0].symbol.as_str(), d.symbols[0].reason);
+        assert!(
+            !texts
+                .iter()
+                .any(|s| s.contains(symbol) || s.contains(reason)),
+            "{texts:?}"
+        );
     }
     assert!(preview("PIPE", "", &Catalog::default()).is_err());
     let d = preview("VALVE", "QQFL", &Catalog::default()).unwrap();
     assert_eq!(d.warnings.len(), 1, "said once, not for every cell");
+}
+/// Nothing to say about the symbol. A blind without its state is told apart from that.
+fn quiet(d: &Drawing) -> bool {
+    d.warnings.iter().all(|w| w.code == "state")
+}
+/// A list to choose from has to offer what a rule may say, and nothing else.
+#[test]
+fn the_list_offers_what_a_rule_accepts() {
+    let p = palette(&example()).unwrap();
+    for s in &p.symbols {
+        assert!(s.icon.starts_with("<svg") && s.icon.ends_with("</svg>"));
+        assert!(
+            !s.icon.contains("NaN") && !s.icon.contains("inf"),
+            "{}",
+            s.symbol
+        );
+        for t in &s.fits {
+            let Some((kind, ..)) = KNOWN
+                .iter()
+                .find(|k| k.1 == *t && (s.kinds.is_empty() || s.kinds.iter().any(|n| n == k.0)))
+            else {
+                continue;
+            };
+            let mut r = rule("r", "project", kind, "exact", "QQ99", &s.symbol);
+            r["symbolVersion"] = json!(s.version);
+            let c = set(json!([r]));
+            let d = preview(kind, "QQ99", &c).unwrap();
+            assert_eq!(d.symbols[0].symbol, s.symbol, "{kind}");
+            assert!(quiet(&d), "{kind} {}: {:?}", s.symbol, d.warnings);
+        }
+    }
+    let offered = |id: &str| p.symbols.iter().any(|s| s.symbol == id);
+    for b in BUILTINS {
+        if !b.fits.is_empty() {
+            assert!(offered(&format!("{BUILTIN_PREFIX}{}", b.id)), "{}", b.id)
+        }
+    }
+    assert!(offered("gate-wheel"), "drawings of the set are there too");
+    assert!(
+        p.known.iter().all(|k| offered(&k.symbol)),
+        "a picture for what is drawn now"
+    );
+}
+/// A list on the screen tells which keys a family would change without asking for each of them.
+#[test]
+fn the_family_of_a_key_is_the_one_that_decides() {
+    for k in palette(&Catalog::default()).unwrap().known {
+        let Some(key) = k.key.filter(|k| !k.ends_with("**")) else {
+            assert!(k.family.is_none());
+            continue;
+        };
+        let other = if k.fits == Topology::End {
+            "cap"
+        } else {
+            "hose"
+        };
+        let family = format!("{}**", &key[..2]);
+        if clashes(k.kind, &family) || key.len() != 4 {
+            assert!(k.family.is_none(), "{} {key}", k.kind);
+            continue;
+        }
+        let target = format!("{BUILTIN_PREFIX}{other}");
+        let set = set(json!([rule(
+            "f", "project", k.kind, "family", &family, &target
+        )]));
+        let got = preview(k.kind, key, &set).unwrap().symbols[0].reason;
+        assert_eq!(
+            got == "project-family",
+            k.family.is_some(),
+            "{} {key} {got}",
+            k.kind
+        );
+    }
+}
+/// The table is written by hand, so it is held against the code that decides.
+#[test]
+fn known_keys_are_known() {
+    for (kind, ends, keys) in KNOWN {
+        for key in *keys {
+            assert!(!clashes(kind, key), "{kind} {key}");
+            let mut all = vec![key.to_string()];
+            if let Some(head) = key.strip_suffix("**") {
+                all.extend(ENDS.iter().map(|e| format!("{head}{e}")))
+            }
+            let drawn = |k: &str| {
+                let d = preview(kind, k, &Catalog::default()).unwrap();
+                assert!(quiet(&d), "{kind} {k}: {:?}", d.warnings);
+                d.symbols[0].symbol.clone()
+            };
+            let first = drawn(&all[0]);
+            for k in &all {
+                assert_eq!(drawn(k), first, "{kind} {k}");
+                let c = Component {
+                    kind: kind.to_string(),
+                    skey: Some(k.clone()),
+                    ..Default::default()
+                };
+                assert!(topology(&c).is_none_or(|t| t == *ends), "{kind} {k}");
+            }
+        }
+    }
 }
 mod cli {
     use super::*;
@@ -466,7 +585,7 @@ mod cli {
         let r: Value = serde_json::from_str(&fs::read_to_string(&rep).unwrap()).unwrap();
         assert_eq!(
             r["symbols"],
-            json!({"setId": "example", "revision": 3, "baseVersion": "isoflow-1"})
+            json!({"setId": "example", "revision": 3, "baseVersion": "isoflow-1", "sha256": digest::sha256(&fs::read("schema/example.json").unwrap())})
         );
         assert_eq!(
             r["resolutions"][1],
@@ -496,8 +615,47 @@ mod cli {
         assert!(!run(&[&of("l.pcf"), &of("l.svg"), "--symbols", &of("none.json")]).0);
     }
     #[test]
+    fn symbols_are_listed() {
+        let (ok, out, err) = run(&["--list-symbols", "--symbols", "schema/example.json"]);
+        assert!(ok, "{err}");
+        let r: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(r["set"]["setId"], "example");
+        let of = |id: &str| {
+            let all = r["symbols"].as_array().unwrap();
+            all.iter().find(|s| s["id"] == id).unwrap().clone()
+        };
+        let gate = of("builtin:valve.gate");
+        assert_eq!(
+            (&gate["version"], &gate["fits"], &gate["kinds"]),
+            (&json!(1), &json!(["inline"]), &json!([]))
+        );
+        assert!(gate["icon"].as_str().unwrap().starts_with("<svg"));
+        assert_eq!(of("check-flap")["version"], 2);
+        assert_eq!(
+            of("builtin:unresolved")["fits"],
+            json!([]),
+            "not for a rule"
+        );
+        let known = r["known"].as_array().unwrap();
+        assert!(known.contains(&json!({"kind": "VALVE", "key": "VT**", "family": null, "fits": "inline", "symbolId": "builtin:valve.gate"})));
+        assert!(known.contains(&json!({"kind": "VALVE", "key": null, "family": null, "fits": "inline", "symbolId": "builtin:valve.unknown"})));
+        let (ok, out, _) = run(&["--list-symbols"]);
+        let r: Value = serde_json::from_str(&out).unwrap();
+        assert!(ok && r["set"].is_null() && r["ends"].as_array().unwrap().contains(&json!("FL")));
+        for more in [&["a.pcf"][..], &["--preview"], &["--kind", "VALVE"]] {
+            let args: Vec<&str> = ["--list-symbols"].iter().chain(more).copied().collect();
+            assert!(!run(&args).0, "{args:?}");
+        }
+    }
+    #[test]
     fn options_are_checked() {
-        assert!(run(&["--check-symbols", "schema/example.json"]).0);
+        let (ok, out, _) = run(&["--check-symbols", "schema/example.json"]);
+        let r: Value = serde_json::from_str(&out).unwrap();
+        assert!(
+            ok && r["symbols"]["sha256"]
+                .as_str()
+                .is_some_and(|t| t.len() == 64)
+        );
         for args in [
             &["--symbols"][..],
             &["--what", "x"],

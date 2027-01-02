@@ -1,5 +1,5 @@
 use isoflow_core::{
-    graph, parse, render,
+    graph, parse, render, symbol,
     symbol_catalog::{Catalog, Fault, Resolution},
     Warning,
 };
@@ -7,7 +7,9 @@ use std::{env, ffi::OsString, fmt::Write, fs, path::Path, process::ExitCode};
 
 const USAGE: &str = "usage: iso <line.pcf> [drawing.svg [report.json]] [--symbols set.json]
        iso --preview <drawing.svg> [report.json] --kind VALVE --key VTFL [--symbols set.json]
-       iso --check-symbols <set.json>";
+       iso --check-symbols <set.json>
+       iso --list-symbols [--symbols set.json]";
+const ENGINE: &str = concat!("isoflow-core ", env!("CARGO_PKG_VERSION"));
 /// JSON string.
 fn json(s: &str) -> String {
     let mut out = String::from("\"");
@@ -31,6 +33,7 @@ struct Options {
     symbols: Option<OsString>,
     check: Option<OsString>,
     preview: bool,
+    list: bool,
     kind: Option<String>,
     key: Option<String>,
 }
@@ -45,6 +48,10 @@ fn options() -> Result<Options, String> {
         }
         if name == "--preview" {
             out.preview = true;
+            continue;
+        }
+        if name == "--list-symbols" {
+            out.list = true;
             continue;
         }
         let value = args
@@ -72,10 +79,11 @@ fn head(c: &Catalog) -> String {
         return "null".into();
     }
     format!(
-        "{{\"setId\":{},\"revision\":{},\"baseVersion\":{}}}",
+        "{{\"setId\":{},\"revision\":{},\"baseVersion\":{},\"sha256\":{}}}",
         json(&c.set_id),
         c.revision,
-        json(&c.base)
+        json(&c.base),
+        json(&c.sha256)
     )
 }
 fn choice(sheet: usize, r: &Resolution) -> String {
@@ -137,7 +145,7 @@ fn save(
     if let Some(report) = report {
         let text = format!(
             "{{\"engine\":{},\"line\":{},\"sheets\":[{}],\"warnings\":[{}],\"symbols\":{},\"resolutions\":[{}]}}\n",
-            json(concat!("isoflow-core ", env!("CARGO_PKG_VERSION"))),
+            json(ENGINE),
             json(line),
             sheets.join(","),
             notes.join(","),
@@ -148,10 +156,36 @@ fn save(
     }
     Ok(())
 }
+/// What a person can choose from, for a program that lets them.
+fn palette(catalog: &Catalog) -> Result<String, String> {
+    let p = render::palette(catalog)?;
+    Ok(format!(
+        "{{\"engine\":{},\"set\":{},\"ends\":{},\"symbols\":{},\"known\":{}}}",
+        json(ENGINE),
+        head(catalog),
+        list(&symbol::ENDS, |e| json(e)),
+        list(&p.symbols, |s| format!(
+            "{{\"id\":{},\"version\":{},\"fits\":{},\"kinds\":{},\"icon\":{}}}",
+            json(&s.symbol),
+            s.version,
+            list(&s.fits, |t| json(t.name())),
+            list(&s.kinds, |k| json(k)),
+            json(&s.icon)
+        )),
+        list(&p.known, |k| format!(
+            "{{\"kind\":{},\"key\":{},\"family\":{},\"fits\":{},\"symbolId\":{}}}",
+            json(k.kind),
+            k.key.map_or("null".into(), json),
+            k.family.as_deref().map_or("null".into(), json),
+            json(k.fits.name()),
+            json(&k.symbol)
+        ))
+    ))
+}
 fn run() -> Result<(), String> {
     let o = options()?;
     if let Some(path) = &o.check {
-        if !o.files.is_empty() || o.symbols.is_some() || o.preview {
+        if !o.files.is_empty() || o.symbols.is_some() || o.preview || o.list {
             return Err(USAGE.into());
         }
         let set = load(path)?;
@@ -160,7 +194,8 @@ fn run() -> Result<(), String> {
             Err(f) => (false, &f[..]),
         };
         println!(
-            "{{\"ok\":{ok},\"symbols\":{},\"faults\":{}}}",
+            "{{\"ok\":{ok},\"engine\":{},\"symbols\":{},\"faults\":{}}}",
+            json(ENGINE),
             set.as_ref().map_or("null".into(), head),
             list(faults, |f| format!(
                 "{{\"path\":{},\"code\":{},\"message\":{}}}",
@@ -183,6 +218,13 @@ fn run() -> Result<(), String> {
             format!("{}: {}", Path::new(path).display(), all.join("\n"))
         })?,
     };
+    if o.list {
+        if !o.files.is_empty() || o.preview || o.kind.is_some() || o.key.is_some() {
+            return Err(USAGE.into());
+        }
+        println!("{}", palette(&catalog)?);
+        return Ok(());
+    }
     if o.preview {
         let (Some(kind), Some(key), 1..=2) = (&o.kind, &o.key, o.files.len()) else {
             return Err(USAGE.into());
