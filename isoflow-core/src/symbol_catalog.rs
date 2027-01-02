@@ -97,6 +97,8 @@ pub(crate) enum Figure {
         at: [f64; 2],
         height: f64,
         text: String,
+        /// White letters, for a dark shape under them.
+        paper: bool,
     },
 }
 #[derive(Debug, Clone, PartialEq)]
@@ -190,12 +192,14 @@ impl Catalog {
     pub fn len(&self) -> (usize, usize) {
         (self.rules.len(), self.definitions.len())
     }
-    /// Arrangement a rule for this key is made for. Used to lay out a preview.
-    pub(crate) fn meant(&self, kind: &str, key: &str) -> Option<Topology> {
+    /// Arrangement a rule for this key is made for. Used to lay out a preview. A symbol that fits more than one is shown in
+    /// the `usual` one of the kind.
+    pub(crate) fn meant(&self, kind: &str, key: &str, usual: Topology) -> Option<Topology> {
         let key = symbol::normal(Some(key));
         self.candidates(kind, &key)
             .first()
             .and_then(|(r, _)| match self.rules[*r].target {
+                Target::Builtin(b) if b.fits.contains(&usual) => Some(usual),
                 Target::Builtin(b) => b.fits.first().copied(),
                 Target::Own(i) => Some(self.definitions[i].topology),
             })
@@ -972,7 +976,7 @@ impl Reader {
             Type::Polyline => &["points", "closed", "fill"],
             Type::Circle => &["centre", "radius", "fill"],
             Type::Arc => &["centre", "radius", "from", "to", "closed", "fill"],
-            Type::Text => &["at", "height", "text"],
+            Type::Text => &["at", "height", "text", "fill"],
         };
         // A text has no line width.
         let common = if t == Type::Text {
@@ -992,21 +996,18 @@ impl Reader {
             Some(v) => self.size(v, &format!("{path}/width"), 0.05..=1.5),
             None => Some(0.35),
         };
-        let fill = if t == Type::Text {
-            Some(Fill::None)
+        const FILLS: [(&str, Fill); 3] = [
+            ("none", Fill::None),
+            ("paper", Fill::Paper),
+            ("ink", Fill::Ink),
+        ];
+        // Letters are always filled.
+        let (fills, usual) = if t == Type::Text {
+            (&FILLS[1..], Fill::Ink)
         } else {
-            self.word(
-                o,
-                path,
-                "fill",
-                &[
-                    ("none", Fill::None),
-                    ("paper", Fill::Paper),
-                    ("ink", Fill::Ink),
-                ],
-                Some(Fill::None),
-            )
+            (&FILLS[..], Fill::None)
         };
+        let fill = self.word(o, path, "fill", fills, Some(usual));
         let closed = match o.get("closed") {
             None => Some(false),
             Some(v) => {
@@ -1038,6 +1039,7 @@ impl Reader {
                     at: at?,
                     height: height?,
                     text: text?,
+                    paper: fill? == Fill::Paper,
                 }
             }
             Type::Circle | Type::Arc => {

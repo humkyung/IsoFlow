@@ -21,6 +21,8 @@ mod special;
 mod symbol_geometry;
 #[path = "tables.rs"]
 mod tables;
+#[path = "trace.rs"]
+mod trace;
 #[path = "valves.rs"]
 mod valves;
 use crate::{
@@ -222,6 +224,8 @@ struct Sheet {
     lines: Vec<Line>,
     quads: Vec<Quad>,
     conflicts: usize,
+    /// What was drawn, for who asks for it.
+    strokes: Option<Vec<trace::Stroke>>,
 }
 impl Default for Sheet {
     fn default() -> Self {
@@ -231,6 +235,7 @@ impl Default for Sheet {
             lines: vec![],
             quads: vec![],
             conflicts: 0,
+            strokes: None,
         }
     }
 }
@@ -244,11 +249,19 @@ impl Sheet {
         }
     }
     fn path(&mut self, pts: &[V], w: f64, color: &str, fill: &str) {
+        let width = self.pen(w);
+        if let Some(seen) = &mut self.strokes {
+            seen.push(trace::Stroke::Path {
+                points: pts.to_vec(),
+                width,
+                fill: trace::fill(fill),
+            })
+        }
         let d = pts.iter().map(|p| p.xy()).collect::<Vec<_>>().join(" ");
         writeln!(
             self.svg,
             "<polyline points='{d}' stroke='{color}' stroke-width='{}' fill='{fill}'/>",
-            self.pen(w)
+            width
         )
         .unwrap()
     }
@@ -256,6 +269,14 @@ impl Sheet {
         self.path(&[a, b], w, color, "none")
     }
     fn rect(&mut self, p: V, w: f64, h: f64, c: &str) {
+        if let Some(seen) = &mut self.strokes {
+            let corners = [V(0., 0.), V(w, 0.), V(w, h), V(0., h), V(0., 0.)];
+            seen.push(trace::Stroke::Path {
+                points: corners.map(|d| p + d).to_vec(),
+                width: 0.,
+                fill: trace::fill(c),
+            })
+        }
         writeln!(
             self.svg,
             "<rect x='{:.3}' y='{:.3}' width='{w:.3}' height='{h:.3}' fill='{c}'/>",
@@ -264,12 +285,20 @@ impl Sheet {
         .unwrap()
     }
     fn circle(&mut self, p: V, r: f64, c: &str, fill: &str) {
+        let radius = r * self.k;
+        if let Some(seen) = &mut self.strokes {
+            seen.push(trace::Stroke::Circle {
+                centre: p,
+                radius,
+                fill: trace::fill(fill),
+            })
+        }
         writeln!(
             self.svg,
             "<circle cx='{:.3}' cy='{:.3}' r='{:.3}' fill='{fill}' stroke='{c}' stroke-width='0.22'/>",
             p.0,
             p.1,
-            r * self.k
+            radius
         )
         .unwrap()
     }
@@ -290,6 +319,14 @@ impl Sheet {
         } else {
             h
         };
+        if let Some(seen) = &mut self.strokes {
+            seen.push(trace::Stroke::Text {
+                at: p,
+                height: h,
+                text: t.to_owned(),
+                fill: trace::fill(c),
+            })
+        }
         self.text(p + V(-width(t, h) / 2., 0.35 * h), h, t, c)
     }
     /// A line labels must not cover.

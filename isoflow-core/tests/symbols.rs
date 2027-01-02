@@ -424,7 +424,9 @@ fn a_kind_with_a_foreign_key_is_reported() {
 #[test]
 fn previews_show_every_direction() {
     for (kind, key, cells) in [
-        ("VALVE", "VTFL", 12),
+        ("VALVE", "VTFL", 18),
+        ("VALVE", "CKFL", 12),
+        ("REDUCER-ECCENTRIC", "REBW", 18),
         ("VALVE-ANGLE", "AVFL", 12),
         ("TEE", "TEBW", 12),
         ("CAP", "KABW", 6),
@@ -457,9 +459,178 @@ fn previews_show_every_direction() {
     let d = preview("VALVE", "QQFL", &Catalog::default()).unwrap();
     assert_eq!(d.warnings.len(), 1, "said once, not for every cell");
 }
+/// Every row turns one thing, and the symbol follows it. What it does not look at leaves it as it is.
+#[test]
+fn rows_of_a_preview_turn_what_they_say() {
+    let shown = |kind: &str, key: &str, set: &Catalog| {
+        let svg = preview(kind, key, set).unwrap().svg;
+        let cells: Vec<Vec<(f64, f64)>> = svg.split("<g ").skip(1).map(first).collect();
+        let said: Vec<String> = svg
+            .split("</text>")
+            .filter_map(|t| t.rsplit_once('>'))
+            .map(|t| t.1.to_owned())
+            .filter(|t| t.starts_with("EAST"))
+            .collect();
+        (cells, said)
+    };
+    // Corners against the middle of their cell, so that rows can be laid over each other.
+    let form = |cells: &[Vec<(f64, f64)>], row: usize| -> Vec<(i64, i64)> {
+        let p = &cells[row * 6];
+        let m = p.iter().fold((0., 0.), |m, q| {
+            (m.0 + q.0 / p.len() as f64, m.1 + q.1 / p.len() as f64)
+        });
+        p.iter()
+            .map(|q| {
+                (
+                    ((q.0 - m.0) * 50.).round() as i64,
+                    ((q.1 - m.1) * 50.).round() as i64,
+                )
+            })
+            .collect()
+    };
+    let (gate, said) = shown("VALVE", "VTFL", &example());
+    assert_eq!(
+        said,
+        [
+            "EAST  FLOW 1 / UP",
+            "EAST  FLOW 2 / UP",
+            "EAST  FLOW 1 / NORTH"
+        ]
+    );
+    assert_eq!(form(&gate, 0), form(&gate, 1), "a gate valve has no way");
+    let (flap, said) = shown("VALVE", "CKFL", &example());
+    assert_eq!(said, ["EAST  FLOW 1", "EAST  FLOW 2"]);
+    assert_ne!(form(&flap, 0), form(&flap, 1), "a check valve has one");
+    let (cone, said) = shown("REDUCER-ECCENTRIC", "REBW", &example());
+    assert_eq!(
+        said,
+        [
+            "EAST  4 x 2 / UP",
+            "EAST  2 x 4 / UP",
+            "EAST  4 x 2 / NORTH"
+        ]
+    );
+    assert_ne!(
+        form(&cone, 0),
+        form(&cone, 1),
+        "the larger end is elsewhere"
+    );
+    let (tee, said) = shown("TEE", "TEBW", &example());
+    assert_eq!(said, ["EAST / UP", "EAST / NORTH"]);
+    assert_ne!(form(&tee, 0), form(&tee, 1), "the branch goes elsewhere");
+}
 /// Nothing to say about the symbol. A blind without its state is told apart from that.
 fn quiet(d: &Drawing) -> bool {
     d.warnings.iter().all(|w| w.code == "state")
+}
+/// Lines of the symbols in the first rows of a preview. A circle counts as the line from its centre to its rim. What lies on
+/// the pipe is left out: there a drawing and the pipe share the work in another way.
+fn off_the_pipe(svg: &str, rows: usize) -> Vec<[(f64, f64); 2]> {
+    let num = |t: &str, name: &str| -> f64 {
+        let t = t.split(&format!(" {name}='")).nth(1).unwrap();
+        t.split('\'').next().unwrap().parse().unwrap()
+    };
+    let (mut pipes, mut out) = (vec![], vec![]);
+    for t in svg.split('<') {
+        if t.starts_with("polyline") {
+            let points: Vec<(f64, f64)> = t
+                .split('\'')
+                .nth(1)
+                .unwrap()
+                .split(' ')
+                .map(|p| {
+                    let (x, y) = p.split_once(',').unwrap();
+                    (x.parse().unwrap(), y.parse().unwrap())
+                })
+                .collect();
+            let pipe = t.contains("stroke-width='0.55'");
+            let to = if pipe { &mut pipes } else { &mut out };
+            to.extend(points.windows(2).map(|w| [w[0], w[1]]))
+        }
+        if t.starts_with("circle") {
+            let (x, y, r) = (num(t, "cx"), num(t, "cy"), num(t, "r"));
+            out.push([(x, y), (x, y + r)])
+        }
+    }
+    let on = |p: (f64, f64), [a, b]: &[(f64, f64); 2]| {
+        let (d, e) = ((b.0 - a.0, b.1 - a.1), (p.0 - a.0, p.1 - a.1));
+        e.0.hypot(e.1) < 20. && ((d.0 * e.1 - d.1 * e.0) / d.0.hypot(d.1).max(1e-9)).abs() < 0.03
+    };
+    out.retain(|[a, b]| {
+        a.1 < 12. + 42. * rows as f64 && !pipes.iter().any(|l| on(*a, l) && on(*b, l))
+    });
+    out
+}
+/// How far the ends of the one lie from the lines of the other at most.
+fn apart(a: &[[(f64, f64); 2]], b: &[[(f64, f64); 2]]) -> f64 {
+    let gap = |p: (f64, f64), [a, b]: [(f64, f64); 2]| {
+        let (d, e) = ((b.0 - a.0, b.1 - a.1), (p.0 - a.0, p.1 - a.1));
+        let k = (d.0 * e.0 + d.1 * e.1) / (d.0 * d.0 + d.1 * d.1).max(1e-9);
+        let k = k.clamp(0., 1.);
+        (e.0 - d.0 * k).hypot(e.1 - d.1 * k)
+    };
+    let nearest = |p| b.iter().map(|l| gap(p, *l)).fold(f64::MAX, f64::min);
+    a.iter().flatten().map(|p| nearest(*p)).fold(0., f64::max)
+}
+/// A person who opens a built-in symbol to change it has to see that symbol, and a sheet has to show it as before until
+/// something is changed.
+#[test]
+fn a_drawing_looks_like_the_symbol_it_was_taken_from() {
+    let p = palette(&Catalog::default()).unwrap();
+    let mut seen = 0;
+    for s in &p.symbols {
+        let name = s.symbol.strip_prefix(BUILTIN_PREFIX).unwrap();
+        // The question mark is no symbol; everything else a rule may name can be opened.
+        for t in &s.fits {
+            let of = |d: &&Value| d["topology"] == t.name();
+            assert_eq!(s.drawings.iter().filter(of).count(), 1, "{name} {t:?}");
+        }
+        assert_eq!(name == "unresolved", s.drawings.is_empty(), "{name}");
+        for d in &s.drawings {
+            let kind = d["kinds"][0].as_str().unwrap();
+            let known = p
+                .known
+                .iter()
+                .find(|k| k.symbol == s.symbol && k.kind == kind && k.key.is_some());
+            let key = known.and_then(|k| k.key).unwrap_or("ZZFL");
+            let how = if key.ends_with("**") {
+                "family"
+            } else {
+                "exact"
+            };
+            let set = |symbol: &str, definitions: &[&Value]| {
+                let v = json!({"schemaVersion": 1, "setId": "t", "revision": 1, "baseVersion": "b", "definitions": definitions,
+                    "rules": [rule("r", "project", kind, how, key, symbol)]});
+                Catalog::parse(&v.to_string()).unwrap_or_else(|e| panic!("{name}: {e:?}"))
+            };
+            let own = preview(kind, key, &set(d["id"].as_str().unwrap(), &[d])).unwrap();
+            assert!(own.warnings.is_empty(), "{name}: {:?}", own.warnings);
+            // A tee or a reducer is not for a rule; its kind alone chooses it.
+            let before = match s.fits.is_empty() {
+                true => preview(kind, key, &Catalog::default()),
+                false => preview(kind, key, &set(&s.symbol, &[])),
+            }
+            .unwrap();
+            let slack = match name {
+                // Looks at more than a drawing can say.
+                _ if s.varies => continue,
+                // Stays upright where a drawing leans with the spindle, or is not turned over with it.
+                "valve.solenoid" | "valve.butterfly" => continue,
+                // Legs that are not square on paper pull the sides of a drawing along with them.
+                "valve.angle" | "valve.multiway" | "valve.relief" => 1.2,
+                _ => 0.03,
+            };
+            let rows = before.symbols.len() / 6;
+            let (a, b) = (
+                off_the_pipe(&before.svg, rows),
+                off_the_pipe(&own.svg, rows),
+            );
+            let far = apart(&a, &b).max(apart(&b, &a));
+            assert!(far < slack, "{name} {far}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 40, "{seen}");
 }
 /// A list to choose from has to offer what a rule may say, and nothing else.
 #[test]
@@ -498,6 +669,18 @@ fn the_list_offers_what_a_rule_accepts() {
         p.known.iter().all(|k| offered(&k.symbol)),
         "a picture for what is drawn now"
     );
+    // Only a drawing makes sense for a tee or a reducer, so the list has to name them for whoever makes one.
+    for (kind, key, symbol) in [
+        ("TEE", "TE**", "tee"),
+        ("REDUCER-CONCENTRIC", "RC**", "reducer.concentric"),
+        ("REDUCER-ECCENTRIC", "RE**", "reducer.eccentric"),
+    ] {
+        let name = format!("{BUILTIN_PREFIX}{symbol}");
+        let listed = |k: &&isoflow_core::render::Known| k.kind == kind && k.key == Some(key);
+        assert_eq!(p.known.iter().find(listed).unwrap().symbol, name);
+        let now = p.symbols.iter().find(|s| s.symbol == name).unwrap();
+        assert!(now.fits.is_empty(), "no rule may name {symbol}");
+    }
 }
 /// A list on the screen tells which keys a family would change without asking for each of them.
 #[test]
@@ -630,6 +813,14 @@ mod cli {
             (&json!(1), &json!(["inline"]), &json!([]))
         );
         assert!(gate["icon"].as_str().unwrap().starts_with("<svg"));
+        let drawn = &gate["drawings"][0];
+        assert_eq!(
+            (&drawn["topology"], &drawn["direction"]["side"]),
+            (&json!("inline"), &json!("spindle"))
+        );
+        assert_eq!(gate["varies"], false);
+        assert_eq!(of("builtin:gauge")["varies"], true, "shows its own letters");
+        assert_eq!(of("check-flap")["drawings"], json!([]), "is one already");
         assert_eq!(of("check-flap")["version"], 2);
         assert_eq!(
             of("builtin:unresolved")["fits"],

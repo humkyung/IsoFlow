@@ -164,14 +164,18 @@ fn palette(catalog: &Catalog) -> Result<String, String> {
         json(ENGINE),
         head(catalog),
         list(&symbol::ENDS, |e| json(e)),
-        list(&p.symbols, |s| format!(
-            "{{\"id\":{},\"version\":{},\"fits\":{},\"kinds\":{},\"icon\":{}}}",
+        list(&p.symbols, |s| {
+            format!(
+            "{{\"id\":{},\"version\":{},\"fits\":{},\"kinds\":{},\"icon\":{},\"drawings\":{},\"varies\":{}}}",
             json(&s.symbol),
             s.version,
             list(&s.fits, |t| json(t.name())),
             list(&s.kinds, |k| json(k)),
-            json(&s.icon)
-        )),
+            json(&s.icon),
+            list(&s.drawings, |d| d.to_string()),
+            s.varies
+        )
+        }),
         list(&p.known, |k| format!(
             "{{\"kind\":{},\"key\":{},\"family\":{},\"fits\":{},\"symbolId\":{}}}",
             json(k.kind),
