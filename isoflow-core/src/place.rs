@@ -170,6 +170,8 @@ pub(super) struct Label {
     pub text: Text,
     pub cands: Vec<Cand>,
 }
+/// A leader over a symbol of a set costs this on top: its operator may be larger than any of ours.
+const OVER_LARGE: f64 = 90.;
 const LO: V = V(10., 10.);
 const HI: V = V(306., 261.);
 const PITCH: f64 = 3.5;
@@ -417,6 +419,9 @@ impl Sheet {
                 if l.quad().hits(t, 0.) {
                     cost += if l.kind == Kind::Ext { 20. } else { 55. }
                 }
+            }
+            if l.kind == Kind::Lead && self.large.iter().any(|t| l.quad().hits(t, 0.)) {
+                cost += OVER_LARGE
             }
             for m in &self.lines {
                 cost += line_line(l, m)

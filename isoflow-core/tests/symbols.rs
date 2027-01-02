@@ -383,6 +383,118 @@ fn a_large_operator_keeps_labels_away() {
         }
     }
 }
+/// Straight strokes outside the parts that end in an arrow head: the leaders of numbers and notes.
+fn leaders(svg: &str) -> Vec<[(f64, f64); 2]> {
+    let mut free = String::new();
+    let mut rest = svg;
+    while let Some(i) = rest.find("<g id='record-") {
+        free.push_str(&rest[..i]);
+        rest = &rest[i + rest[i..].find("</g>\n").unwrap() + 5..]
+    }
+    free.push_str(rest);
+    let strokes: Vec<(Vec<(f64, f64)>, bool)> = free
+        .split("<polyline points='")
+        .skip(1)
+        .map(|t| {
+            let points = t.split('\'').next().unwrap().split(' ');
+            let points = points.map(|q| {
+                let (x, y) = q.split_once(',').unwrap();
+                (x.parse().unwrap(), y.parse().unwrap())
+            });
+            (points.collect(), t.contains("fill='#"))
+        })
+        .collect();
+    strokes
+        .windows(2)
+        .filter(|w| w[0].0.len() == 2 && w[1].1 && w[1].0[0] == w[0].0[0])
+        .map(|w| [w[0].0[0], w[0].0[1]])
+        .collect()
+}
+/// Numbers of the neighbours lead around an operator, however large it is.
+#[test]
+fn leaders_go_around_a_large_operator() {
+    let mut v: Value = serde_json::from_str(EXAMPLE).unwrap();
+    v["definitions"][0]["anchors"]["spindle"] = json!([0, 14]);
+    v["definitions"][0]["shapes"] = json!([
+        {"type": "polyline", "points": [[-3.2, 2], [-3.2, -2], [3.2, 2], [3.2, -2]], "closed": true, "fill": "paper"},
+        {"type": "polyline", "points": [[-7, 6], [7, 6], [7, 14], [-7, 14]], "closed": true, "part": "operator"}
+    ]);
+    let set = Catalog::parse(&v.to_string()).unwrap();
+    let mut seen = 0;
+    for axis in 0..3 {
+        for (spindle, gap) in [
+            ("UP", 0),
+            ("UP", 150),
+            ("NORTH", 0),
+            ("NORTH", 150),
+            ("EAST", 150),
+        ] {
+            let at = |d: i32| {
+                let mut p = [0; 3];
+                p[axis] = d;
+                format!("  END-POINT {} {} {} 4\n", p[0], p[1], p[2])
+            };
+            let mut text = String::new();
+            let mut from = 0;
+            for (kind, key, long) in [
+                ("PIPE", "", 900),
+                ("FLANGE", "FLWN", 90),
+                ("VALVE", "VTFL", 300),
+                ("FLANGE", "FLWN", 90),
+                ("PIPE", "", gap),
+                ("FLANGE", "FLWN", 90),
+                ("VALVE", "VTFL", 300),
+                ("FLANGE", "FLWN", 90),
+                ("PIPE", "", 900),
+            ] {
+                if long == 0 {
+                    continue;
+                }
+                text += &format!("{kind}\n{}{}", at(from), at(from + long));
+                if !key.is_empty() {
+                    text += &format!("  SKEY {key}\n  ITEM-CODE {kind}{from}\n")
+                }
+                if kind == "VALVE" {
+                    text += &format!("  SPINDLE-DIRECTION {spindle}\n")
+                }
+                from += long
+            }
+            let d = sheet(&text, &set);
+            let plain = sheet(&text, &Catalog::default());
+            assert_eq!(texts(&d), texts(&plain), "{axis} {spindle} {gap}");
+            for valve in d.symbols.iter().filter(|r| r.key == "VTFL") {
+                let drawn = record(&d, valve.line);
+                let last = drawn.split("<polyline points='").last().unwrap();
+                let q: Vec<(f64, f64)> = last
+                    .split('\'')
+                    .next()
+                    .unwrap()
+                    .split(' ')
+                    .map(|q| q.split_once(',').unwrap())
+                    .map(|(x, y)| (x.parse().unwrap(), y.parse().unwrap()))
+                    .collect();
+                for [a, b] in leaders(&d.svg) {
+                    seen += 1;
+                    for k in 1..100 {
+                        let t = k as f64 / 100.;
+                        let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                        let turns = (0..4).map(|i| {
+                            let (m, n) = (q[i], q[i + 1]);
+                            (n.0 - m.0) * (p.1 - m.1) - (n.1 - m.1) * (p.0 - m.0)
+                        });
+                        let (lo, hi) =
+                            turns.fold((f64::MAX, f64::MIN), |r, v| (r.0.min(v), r.1.max(v)));
+                        assert!(
+                            lo < 1e-3 && hi > -1e-3,
+                            "{axis} {spindle} {gap}: {a:?} {b:?} in {q:?}"
+                        )
+                    }
+                }
+            }
+        }
+    }
+    assert!(seen > 50, "{seen}");
+}
 #[test]
 fn a_valve_without_a_set_is_the_same_by_both_ways() {
     let parts = with("VALVE", "VTFL", "  SPINDLE-DIRECTION UP\n");

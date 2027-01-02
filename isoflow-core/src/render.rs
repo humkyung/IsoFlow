@@ -223,6 +223,8 @@ struct Sheet {
     /// What labels must keep clear of.
     lines: Vec<Line>,
     quads: Vec<Quad>,
+    /// Symbols of a set. They can be much larger than ours, so leaders go further out of their way.
+    large: Vec<Quad>,
     conflicts: usize,
     /// What was drawn, for who asks for it.
     strokes: Option<Vec<trace::Stroke>>,
@@ -234,6 +236,7 @@ impl Default for Sheet {
             k: 1.,
             lines: vec![],
             quads: vec![],
+            large: vec![],
             conflicts: 0,
             strokes: None,
         }
