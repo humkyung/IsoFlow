@@ -219,10 +219,15 @@ pub(super) fn draw(
                 .unwrap();
                 seen.extend([V(r, r), V(r, -r), V(-r, r), V(-r, -r)].map(|d| m + d))
             }
-            Figure::Text { at, height, text } => {
+            Figure::Text {
+                at,
+                height,
+                text,
+                paper,
+            } => {
                 // Upright and never too small to read.
                 let (m, h) = (frame.at(*at, shape.operator), (height * k).max(1.5));
-                s.mid(m, h, text, ink);
+                s.mid(m, h, text, if *paper { "white" } else { ink });
                 let d = V(width(text, h) / 2., h / 2.);
                 seen.extend([m + d, m - d])
             }

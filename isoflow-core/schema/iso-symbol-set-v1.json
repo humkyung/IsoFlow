@@ -130,7 +130,8 @@
             "part": { "$ref": "#/$defs/part" },
             "at": { "$ref": "#/$defs/point" },
             "height": { "type": "number", "minimum": 1.2, "maximum": 5 },
-            "text": { "type": "string", "pattern": "^[!-~]{1,6}$" }
+            "text": { "type": "string", "pattern": "^[!-~]{1,6}$" },
+            "fill": { "enum": ["paper", "ink"], "default": "ink", "description": "paper: white letters, for a dark shape under them" }
           }
         }
       ]

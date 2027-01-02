@@ -132,8 +132,8 @@ pub const BUILTINS: &[Builtin] = &[
     b("special", Form::Special("OTHER"), &[]),
 ];
 /// Kinds whose symbol can be chosen, how their ends usually lie, and the keys the engine knows on them. For lists that
-/// people choose from: a rule may name other kinds and keys as well. Tees and reducers are not here, because no built-in
-/// symbol can stand for them.
+/// people choose from: a rule may name other kinds and keys as well. Tees and reducers follow from their own geometry, so
+/// only a drawing of the set makes sense for them.
 pub const KNOWN: &[(&str, Topology, &[&str])] = &[
     (
         "VALVE",
@@ -160,6 +160,10 @@ pub const KNOWN: &[(&str, Topology, &[&str])] = &[
     ("FLANGE-BLIND", End, &["FLBL"]),
     ("PIPE-FIXED", Inline, &["FPPL", "FPFL"]),
     ("MISC-COMPONENT", Inline, &["PL", "OB", "SB", "SP"]),
+    ("MISC-COMPONENT-ANGLE", Angle, &[]),
+    ("TEE", Tee, &["TE**"]),
+    ("REDUCER-CONCENTRIC", Inline, &["RC**"]),
+    ("REDUCER-ECCENTRIC", Inline, &["RE**"]),
 ];
 /// Two letters that spell an end connection. A family answers for a key that ends with one of them.
 pub const ENDS: [&str; 8] = ["BW", "SW", "SC", "FL", "CP", "PL", "CL", "GL"];

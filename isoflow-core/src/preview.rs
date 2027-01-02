@@ -1,6 +1,7 @@
 //! One symbol in every direction of the plant, without a pipeline around it. It asks the same catalogue and uses the same
 //! drawing code as a sheet, so what looks right here looks the same there.
 use super::*;
+use crate::symbol_catalog::{Axis, Side};
 use crate::Port;
 
 const CELL: V = V(46., 42.);
@@ -31,18 +32,27 @@ fn usual(kind: &str) -> Topology {
         _ => Topology::Inline,
     }
 }
+/// What the second row of a preview turns round on a part in line.
+#[derive(Clone, Copy, PartialEq)]
+enum Turn {
+    Nothing,
+    Flow,
+    /// The smaller end comes first.
+    Bores,
+}
 /// A made-up part of 200 mm that runs towards `way`.
-fn part(kind: &str, key: &str, t: Topology, way: usize, other: usize, flow: &str) -> Component {
+fn part(kind: &str, key: &str, t: Topology, way: usize, other: usize, turn: Turn) -> Component {
     let end = |role: &str, d: usize, l: f64, bore: f64| Port {
         role: role.into(),
         point: WAYS[d].1.map(|v| v * l),
         bore,
     };
-    let (main, small) = if kind.starts_with("REDUCER") {
-        (4., 2.)
-    } else {
-        (4., 4.)
+    let (main, small) = match turn {
+        _ if !kind.starts_with("REDUCER") => (4., 4.),
+        Turn::Bores => (2., 4.),
+        _ => (4., 2.),
     };
+    let flow = if turn == Turn::Flow { "2" } else { "1" };
     let end_point = |d, l, bore| end("END-POINT", d, l, bore);
     let ports = match t {
         Topology::Inline => vec![end_point(way, -100., main), end_point(way, 100., small)],
@@ -92,7 +102,7 @@ fn stand(
     };
     let at = |q: Point| middle + project(q, 0) * scale;
     let (x, y) = match t {
-        Topology::End => (middle, middle + project(WAYS[way].1, 0).unit() * 3.2),
+        Topology::End => (middle, middle + project(WAYS[way].1, 0).unit() * CLOSING),
         _ => (at(c.ports[0].point), at(c.ports[1].point)),
     };
     // The pipe the part is fitted into.
@@ -135,6 +145,11 @@ pub struct Choice {
     /// Kinds a drawing of the set is made for. Empty for built-in symbols, which fit by their ends alone.
     pub kinds: Vec<String>,
     pub icon: String,
+    /// A built-in symbol as drawings of a set, one for every arrangement it is used with, to go on from. Empty for a drawing
+    /// of the set, which is one already.
+    pub drawings: Vec<serde_json::Value>,
+    /// The built-in symbol looks at more of a part than a drawing can, so that a drawing keeps one of its looks.
+    pub varies: bool,
 }
 /// What the engine draws for a kind and a key when no rule says otherwise. Without a key: for a key it does not know.
 pub struct Known {
@@ -150,6 +165,15 @@ pub struct Palette {
     pub symbols: Vec<Choice>,
     pub known: Vec<Known>,
 }
+/// How far a part that closes the pipe reaches on paper when nothing follows it.
+pub(super) const CLOSING: f64 = 3.2;
+/// The part a built-in symbol is traced on. A blind is taken as open, because without a state it would say so.
+pub(super) fn sample_part(kind: &str, t: Topology) -> Component {
+    let other = if t == Topology::Inline { 4 } else { 5 };
+    let mut c = part(kind, "", t, 0, other, Turn::Nothing);
+    c.attributes.push(("TEXT".into(), "OPEN".into()));
+    c
+}
 /// A kind for the picture of a symbol that says nothing about kinds.
 fn sample(t: Topology) -> &'static str {
     match t {
@@ -163,7 +187,7 @@ const ICON: V = V(20., 16.);
 /// The symbol on a pipe that runs east, as a sheet shows it.
 fn icon(kind: &str, t: Topology, draw: Draw, catalog: &Catalog) -> Result<String, String> {
     let other = across(0)[0];
-    let c = part(kind, "", t, 0, other, "1");
+    let c = part(kind, "", t, 0, other, Turn::Nothing);
     let mut choice = catalog.resolve(&c).ok_or("no symbol")?;
     choice.draw = draw;
     let (w, h) = (ICON.0, ICON.1);
@@ -190,6 +214,22 @@ fn icon(kind: &str, t: Topology, draw: Draw, catalog: &Catalog) -> Result<String
     s.svg.push_str("</svg>");
     Ok(s.svg)
 }
+/// The symbol as drawings. It is taken from a part that has it by itself, because parts differ in length on paper.
+fn drawings(b: &'static symbol::Builtin, known: &[Known]) -> Vec<serde_json::Value> {
+    let name = format!("{}{}", crate::symbol_catalog::BUILTIN_PREFIX, b.id);
+    Topology::ALL
+        .iter()
+        .filter_map(|&t| {
+            let used = known.iter().find(|k| k.symbol == name && k.fits == t);
+            let kind = match used {
+                Some(k) => k.kind,
+                None if b.fits.contains(&t) => sample(t),
+                None => return None,
+            };
+            trace::definition(b, kind, t)
+        })
+        .collect()
+}
 /// Everything a rule can choose from, and what it would replace.
 pub fn palette(catalog: &Catalog) -> Result<Palette, String> {
     let plain = Catalog::default();
@@ -197,7 +237,7 @@ pub fn palette(catalog: &Catalog) -> Result<Palette, String> {
     for &(kind, t, keys) in symbol::KNOWN {
         for key in keys.iter().copied().map(Some).chain([None]) {
             // Two letters that no kind knows.
-            let c = part(kind, key.unwrap_or("ZZ"), t, 0, across(0)[0], "1");
+            let c = part(kind, key.unwrap_or("ZZ"), t, 0, across(0)[0], Turn::Nothing);
             let r = plain.resolve(&c).ok_or("no symbol")?;
             known.push(Known {
                 kind,
@@ -213,16 +253,26 @@ pub fn palette(catalog: &Catalog) -> Result<Palette, String> {
     let mut symbols = vec![];
     for b in symbol::BUILTINS {
         let name = format!("{}{}", crate::symbol_catalog::BUILTIN_PREFIX, b.id);
-        if b.fits.is_empty() && known.iter().all(|k| k.symbol != name) {
+        let used = known.iter().find(|k| k.symbol == name);
+        if b.fits.is_empty() && used.is_none() {
             continue;
         }
-        let t = b.fits.first().copied().unwrap_or(Topology::Inline);
+        let (kind, t) = match (b.form, used) {
+            // What follows from the geometry of its own kind is shown on a part of that kind.
+            (Form::Branch | Form::Reducer, Some(k)) => (k.kind, k.fits),
+            _ => {
+                let t = b.fits.first().copied().unwrap_or(Topology::Inline);
+                (sample(t), t)
+            }
+        };
         symbols.push(Choice {
             symbol: name,
             version: symbol::BUILTIN_VERSION,
             fits: b.fits.to_vec(),
             kinds: vec![],
-            icon: icon(sample(t), t, Draw::Builtin(b), &plain)?,
+            icon: icon(kind, t, Draw::Builtin(b), &plain)?,
+            drawings: drawings(b, &known),
+            varies: trace::varies(b.form),
         })
     }
     for (i, d) in catalog.definitions().iter().enumerate() {
@@ -232,18 +282,47 @@ pub fn palette(catalog: &Catalog) -> Result<Palette, String> {
             fits: vec![d.topology],
             kinds: d.kinds.clone(),
             icon: icon(&d.kinds[0], d.topology, Draw::Own(i), catalog)?,
+            drawings: vec![],
+            varies: false,
         })
     }
     Ok(Palette { symbols, known })
 }
-/// Six directions side by side; the second row turns the flow for a part in line and the branch for one that has any.
+/// Six directions side by side. For a part in line the second row turns the flow, or the ends of a reducer; where the
+/// symbol looks to the spindle or the flat side, a third row turns that. For a part with a branch or a corner the second
+/// row turns the branch.
 pub fn preview(kind: &str, key: &str, catalog: &Catalog) -> Result<Drawing, String> {
     if symbol::fixed(kind) {
         return Err(format!("{kind} has no symbol of its own"));
     }
-    let t = catalog.meant(kind, key).unwrap_or_else(|| usual(kind));
-    let rows = if t == Topology::End { 1 } else { 2 };
-    let (w, h) = (CELL.0 * 6., HEAD + CELL.1 * rows as f64);
+    let usual = usual(kind);
+    let t = catalog.meant(kind, key, usual).unwrap_or(usual);
+    let first = catalog
+        .resolve(&part(kind, key, t, 0, across(0)[0], Turn::Nothing))
+        .ok_or("no symbol")?;
+    let (by_flow, sided) = match first.draw {
+        Draw::Own(i) => {
+            let d = catalog.own(i);
+            (
+                d.axis == Axis::Flow,
+                matches!(d.side, Side::Spindle | Side::Flat),
+            )
+        }
+        Draw::Builtin(b) => (false, b.id == "reducer.eccentric"),
+    };
+    let turned = if kind.starts_with("REDUCER") && !by_flow {
+        Turn::Bores
+    } else {
+        Turn::Flow
+    };
+    // Which of the two directions across the pipe is taken, and what is turned round.
+    let rows: &[(usize, Turn)] = match t {
+        Topology::End => &[(0, Turn::Nothing)],
+        Topology::Inline if sided => &[(0, Turn::Nothing), (0, turned), (1, Turn::Nothing)],
+        Topology::Inline => &[(0, Turn::Nothing), (0, turned)],
+        _ => &[(0, Turn::Nothing), (1, Turn::Nothing)],
+    };
+    let (w, h) = (CELL.0 * 6., HEAD + CELL.1 * rows.len() as f64);
     let mut s = Sheet::default();
     writeln!(
         s.svg,
@@ -253,12 +332,10 @@ pub fn preview(kind: &str, key: &str, catalog: &Catalog) -> Result<Drawing, Stri
     s.rect(V(0., 0.), w, h, "white");
     let mut warnings: Vec<Warning> = vec![];
     let mut symbols: Vec<Resolution> = vec![];
-    for row in 0..rows {
+    for (row, &(side, turn)) in rows.iter().enumerate() {
         for (way, (name, _)) in WAYS.iter().enumerate() {
-            let inline = t == Topology::Inline;
-            let other = across(way)[if inline { 0 } else { row }];
-            let flow = if inline && row == 1 { "2" } else { "1" };
-            let c = part(kind, key, t, way, other, flow);
+            let other = across(way)[side];
+            let c = part(kind, key, t, way, other, turn);
             let mut choice = catalog.resolve(&c).ok_or("no symbol")?;
             let middle = V(
                 CELL.0 * (way as f64 + 0.5),
@@ -276,7 +353,19 @@ pub fn preview(kind: &str, key: &str, catalog: &Catalog) -> Result<Drawing, Stri
                 &mut warnings,
             )?;
             let text = match t {
-                Topology::Inline => format!("{name}  FLOW {flow}"),
+                Topology::Inline => {
+                    let what = if turned == Turn::Bores {
+                        format!("{} x {}", c.ports[0].bore, c.ports[1].bore)
+                    } else {
+                        format!("FLOW {}", if turn == Turn::Flow { 2 } else { 1 })
+                    };
+                    let side = if sided {
+                        format!(" / {}", WAYS[other].0)
+                    } else {
+                        String::new()
+                    };
+                    format!("{name}  {what}{side}")
+                }
                 Topology::End => (*name).to_owned(),
                 _ => format!("{name} / {}", WAYS[other].0),
             };
