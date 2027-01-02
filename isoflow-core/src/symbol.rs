@@ -221,6 +221,25 @@ fn shared(key: &str) -> Option<&'static [&'static str]> {
 pub fn clashes(kind: &str, key: &str) -> bool {
     shared(key).is_some_and(|kinds| !kinds.contains(&kind))
 }
+/// Kinds on which the engine knows a key: itself, or its family. `VTFL` and `VT**` belong to a `VALVE`.
+pub fn kinds_of(key: &str) -> Vec<&'static str> {
+    let family = family(key);
+    KNOWN
+        .iter()
+        .filter(|(kind, _, keys)| {
+            (keys.contains(&key) || family.as_deref().is_some_and(|f| keys.contains(&f)))
+                && !clashes(kind, key)
+        })
+        .map(|k| k.0)
+        .collect()
+}
+/// Keys of parts whose symbol follows from their geometry: bends, crosses, flanges and welds.
+pub fn geometric(key: &str) -> bool {
+    ["EL", "BE", "PB", "CR", "FL"]
+        .iter()
+        .any(|p| key.starts_with(p))
+        || key.starts_with('W') && key[1..].starts_with(['W', 'S', 'F', 'O'])
+}
 /// Kinds whose drawing is the line itself or belongs to a bolted joint. Their symbol cannot be replaced.
 pub fn fixed(kind: &str) -> bool {
     matches!(

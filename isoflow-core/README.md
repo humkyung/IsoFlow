@@ -66,6 +66,31 @@ Only the symbol is replaced. Dimensions, cut lengths, welds and material rows st
 
 **Choosing.** `--list-symbols` prints what a person can choose from, so that a program with a list on the screen does not keep one of its own: `symbols` holds every symbol with its `version`, the ends it `fits` (`inline`, `angle`, `tee`, `end`; empty for a symbol that no rule may name), the `kinds` a drawing of the set is made for and an `icon`, a small SVG drawn with the code of the sheet; for a built-in symbol also `drawings`, the symbol as definitions of a set, one for every arrangement of ends it is used with, so that a person can go on from it instead of starting with nothing, and `varies`, true where the built-in symbol looks at more of a part than a definition can (the state of a blind, the letters of a gauge, the sizes of a reducer, the top of the sheet), so that a drawing keeps one of its looks; `known` holds the kinds whose symbol can be changed with the keys the engine knows and the symbol it draws for them without a set (tees and reducers are there for programs that let people draw: no other built-in symbol makes sense for them; `key` null: for a key it does not know; `family`: the family whose rule would change this key too); `ends` holds the letters that spell an end connection. A family answers only for a key that ends with one of them. With `--symbols` the drawings of that set are in the list as well.
 
+**Symbol files.** `--import-symbols` reads the records 501 and 502 of an ISOGEN symbol file in ASCII, or those among the records of an IDF, and prints them as drawings of a set; `--export-symbols` writes the symbols that the rules of a set choose as ASCII. Nothing else changes: a PCF is read as before.
+
+~~~sh
+iso --import-symbols standard.asc --unit 100
+iso --export-symbols set.json --lossy
+~~~
+
+The layout was taken from open samples, since no public description was at hand. What they do not explain is refused with its place and never drawn as a line.
+
+| Record | Columns | Content |
+|---|---|---|
+| 501 | 6, 12, 17 | key of its own, base key, operator symbol. In an IDF the three stand between commas, `NONE` for none |
+| 501 | numbers that end in 29, 37, 45, 53 | scale in percent, orientation, flow arrow, dimension |
+| 502 | four triplets that end in 30, 54, 78, 103 | action, x, y; 0 for an unused one |
+
+- Actions: 1 move, 2 line, 3 branch, 6 spindle. The first point is `arrive`, the last one `leave`. y points up. A line that begins with `!` is a comment.
+- Orientation: 0 alike from both ends, 1 follows the flow, 2 from the larger end, 3 one leg that every end of an angle or a three-way part repeats.
+- The operator (`01SP` …) is drawn to the right and stands on the spindle point. Caps are drawn from the closed end to the weld. An eccentric reducer has its small end towards the flat side.
+- `VT` is the family `VT**`; `PL`, which is a key by itself, stays `PL`. A key of its own takes the kind of its base key.
+- The unit differs from file to file. `usualUnit` is the one that makes the symbols about as large as those of the engine; a file written here says its own in a comment.
+
+An item of the answer has its `key`, the `kinds` the engine knows for it (empty: a person has to say what it is), `drawings` for every arrangement of ends it can stand for, each with its `notes`, and `problems` with `code`, `severity` (`note`, `loss`, `error`), `line`, `column` and `slot` (1 to 4, the triplet). With an `error` there are no drawings. Closed lines get paper under them unless that would hide what was drawn before.
+
+The export tells for every rule what the file cannot hold: letters, filled shapes, shapes that hide others, the top of the sheet. Such symbols are `written` only with `--lossy`; keys of more than four letters, two kinds with the same key and angles with different legs never are. The text is read again before it is printed, and a symbol that does not come back the same is left out as `mismatch`.
+
 The `drawings` are not kept anywhere: `src/trace.rs` lets the code of the sheet draw the symbol on a made-up part and writes down what it puts on paper. A test compares both in every direction of a preview.
 
 ## Sheet layout and audit

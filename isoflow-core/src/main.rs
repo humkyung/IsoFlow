@@ -1,14 +1,16 @@
 use isoflow_core::{
     graph, parse, render, symbol,
     symbol_catalog::{Catalog, Fault, Resolution},
-    Warning,
+    symbol_io, Warning,
 };
 use std::{env, ffi::OsString, fmt::Write, fs, path::Path, process::ExitCode};
 
 const USAGE: &str = "usage: iso <line.pcf> [drawing.svg [report.json]] [--symbols set.json]
        iso --preview <drawing.svg> [report.json] --kind VALVE --key VTFL [--symbols set.json]
        iso --check-symbols <set.json>
-       iso --list-symbols [--symbols set.json]";
+       iso --list-symbols [--symbols set.json]
+       iso --import-symbols <file> [--format ascii|idf] [--unit 100]
+       iso --export-symbols <set.json> [--lossy]";
 const ENGINE: &str = concat!("isoflow-core ", env!("CARGO_PKG_VERSION"));
 /// JSON string.
 fn json(s: &str) -> String {
@@ -32,6 +34,10 @@ struct Options {
     files: Vec<OsString>,
     symbols: Option<OsString>,
     check: Option<OsString>,
+    import: Option<OsString>,
+    export: Option<OsString>,
+    read: symbol_io::Options,
+    lossy: bool,
     preview: bool,
     list: bool,
     kind: Option<String>,
@@ -54,6 +60,10 @@ fn options() -> Result<Options, String> {
             out.list = true;
             continue;
         }
+        if name == "--lossy" {
+            out.lossy = true;
+            continue;
+        }
         let value = args
             .next()
             .ok_or_else(|| format!("{name} needs a value\n{USAGE}"))?;
@@ -61,6 +71,16 @@ fn options() -> Result<Options, String> {
         match name.as_str() {
             "--symbols" => out.symbols = Some(value),
             "--check-symbols" => out.check = Some(value),
+            "--import-symbols" => out.import = Some(value),
+            "--export-symbols" => out.export = Some(value),
+            "--format" => {
+                let f = symbol_io::Format::named(&word());
+                out.read.format = Some(f.ok_or_else(|| format!("unknown format\n{USAGE}"))?)
+            }
+            "--unit" => {
+                let n = word().parse().ok().filter(|n| (0.001..=1e6).contains(n));
+                out.read.unit = Some(n.ok_or("--unit needs a number of units per millimetre")?)
+            }
             "--kind" => out.kind = Some(word()),
             "--key" => out.key = Some(word()),
             _ => return Err(format!("unknown option {name}\n{USAGE}")),
@@ -186,8 +206,47 @@ fn palette(catalog: &Catalog) -> Result<String, String> {
         ))
     ))
 }
+/// A JSON object with the name of this engine in front.
+fn signed(v: serde_json::Value) -> String {
+    format!("{{\"engine\":{},{}", json(ENGINE), &v.to_string()[1..])
+}
 fn run() -> Result<(), String> {
     let o = options()?;
+    let alone = |own: &Option<OsString>| {
+        let others = [&o.check, &o.import, &o.export, &o.symbols];
+        let n = others.iter().filter(|f| f.is_some()).count();
+        let free =
+            o.files.is_empty() && !o.preview && !o.list && o.kind.is_none() && o.key.is_none();
+        own.is_some() && n == 1 && free
+    };
+    if let Some(path) = &o.import {
+        if !alone(&o.import) || o.lossy {
+            return Err(USAGE.into());
+        }
+        let name = Path::new(path).display();
+        let bytes = fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+        println!("{}", signed(symbol_io::import(&bytes, o.read)));
+        return Ok(());
+    }
+    if o.read.format.is_some() || o.read.unit.is_some() {
+        return Err(USAGE.into());
+    }
+    if let Some(path) = &o.export {
+        if !alone(&o.export) {
+            return Err(USAGE.into());
+        }
+        let name = Path::new(path).display();
+        let text = fs::read_to_string(path).map_err(|e| format!("{name}: {e}"))?;
+        let out = symbol_io::export(&text, o.lossy).map_err(|faults| {
+            let all: Vec<_> = faults.iter().map(Fault::to_string).collect();
+            format!("{name}: {}", all.join("\n"))
+        })?;
+        println!("{}", signed(out));
+        return Ok(());
+    }
+    if o.lossy {
+        return Err(USAGE.into());
+    }
     if let Some(path) = &o.check {
         if !o.files.is_empty() || o.symbols.is_some() || o.preview || o.list {
             return Err(USAGE.into());
