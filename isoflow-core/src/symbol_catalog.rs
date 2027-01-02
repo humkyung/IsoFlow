@@ -143,6 +143,17 @@ pub(crate) enum Draw {
     Builtin(&'static Builtin),
     Own(usize),
 }
+/// A rule as it was written.
+#[derive(Debug, Clone)]
+pub(crate) struct Chosen {
+    pub kind: String,
+    /// `VTFL`, or `VT**` for a family.
+    pub key: String,
+    pub symbol: String,
+    pub version: u32,
+    /// Place among the drawings of the set. None for a built-in symbol.
+    pub own: Option<usize>,
+}
 /// The answer for one component.
 #[derive(Debug, Clone)]
 pub struct Resolution {
@@ -185,6 +196,41 @@ impl Catalog {
     }
     pub(crate) fn definitions(&self) -> &[Definition] {
         &self.definitions
+    }
+    pub(crate) fn into_definitions(self) -> Vec<Definition> {
+        self.definitions
+    }
+    /// The rules in their order.
+    pub(crate) fn chosen(&self) -> Vec<Chosen> {
+        let mut all: Vec<(usize, Chosen)> = self
+            .exact
+            .iter()
+            .chain(&self.family)
+            .map(|((_, kind, key), &r)| {
+                let (symbol, version, own) = match self.rules[r].target {
+                    Target::Builtin(b) => {
+                        (format!("{BUILTIN_PREFIX}{}", b.id), BUILTIN_VERSION, None)
+                    }
+                    Target::Own(i) => {
+                        let d = &self.definitions[i];
+                        (d.id.clone(), d.version, Some(i))
+                    }
+                };
+                let (kind, key) = (kind.clone(), key.clone());
+                (
+                    r,
+                    Chosen {
+                        kind,
+                        key,
+                        symbol,
+                        version,
+                        own,
+                    },
+                )
+            })
+            .collect();
+        all.sort_by_key(|c| c.0);
+        all.into_iter().map(|c| c.1).collect()
     }
     pub(crate) fn own(&self, i: usize) -> &Definition {
         &self.definitions[i]
@@ -1105,7 +1151,7 @@ impl Reader {
     }
 }
 /// An arc as a polyline no point of which is farther than 0.02 mm from it: the PDF writer knows no other curve.
-fn arc(c: [f64; 2], r: f64, from: f64, to: f64, closed: bool) -> Vec<[f64; 2]> {
+pub(crate) fn arc(c: [f64; 2], r: f64, from: f64, to: f64, closed: bool) -> Vec<[f64; 2]> {
     let sweep = (to - from).to_radians();
     let step = 2. * (1. - (0.02 / r).min(0.5)).acos();
     let n = (sweep.abs() / step).ceil().max(2.) as usize;
